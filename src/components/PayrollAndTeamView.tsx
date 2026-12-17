@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, Plus, Settings2, UserPlus, Wallet, X } from 'lucide-react';
+import { CheckCircle2, Plus, Settings2, UserPlus, Users, Wallet, X } from 'lucide-react';
 import {
   createOrUpdatePayroll,
   createRoleInvite,
@@ -10,10 +10,12 @@ import {
   ActorRole,
   AppSettings,
   CalendarMode,
+  Member,
   PaymentRecord,
   PayrollRecord,
   RoleInvite,
   SaleRecord,
+  StaffDirectoryEntry,
   UserProfile,
   UserRole,
 } from '../types/gym';
@@ -24,8 +26,10 @@ interface PayrollAndTeamViewProps {
   effectiveRole: UserRole;
   calendarMode: CalendarMode;
   allUsers: UserProfile[];
+  staffList: StaffDirectoryEntry[];
   roleInvites: RoleInvite[];
   payroll: PayrollRecord[];
+  members: Member[];
   payments: PaymentRecord[];
   sales: SaleRecord[];
   appSettings: AppSettings;
@@ -36,13 +40,18 @@ export const PayrollAndTeamView: React.FC<PayrollAndTeamViewProps> = ({
   effectiveRole,
   calendarMode,
   allUsers,
+  staffList,
   roleInvites,
   payroll,
+  members,
   payments,
   sales,
   appSettings,
 }) => {
   const isAdmin = effectiveRole === 'admin';
+  const isTrainer = effectiveRole === 'trainer';
+  const isReception = effectiveRole === 'reception_staff';
+
   const [showPayrollModal, setShowPayrollModal] = useState(false);
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -51,8 +60,10 @@ export const PayrollAndTeamView: React.FC<PayrollAndTeamViewProps> = ({
   const [selectedStaffUid, setSelectedStaffUid] = useState('');
   const [monthKey, setMonthKey] = useState(currentMonthKey());
   const [baseSalary, setBaseSalary] = useState('18000');
+  const [bonus, setBonus] = useState('0');
   const [commissionBonus, setCommissionBonus] = useState('0');
   const [deductions, setDeductions] = useState('0');
+  const [payNotes, setPayNotes] = useState('');
 
   // Invite modal state
   const [invName, setInvName] = useState('');
@@ -66,7 +77,7 @@ export const PayrollAndTeamView: React.FC<PayrollAndTeamViewProps> = ({
     [allUsers]
   );
 
-  // Calculate suggested commission from Trainer's brought-in admissions + supplement/gear sales
+  // Suggested commission from Trainer's brought-in admissions + supplement/gear sales
   const getSuggestedCommission = (user: UserProfile) => {
     if (user.role !== 'trainer') return 0;
     const rate = (user.commissionRatePct ?? appSettings.defaultTrainerCommissionPct ?? 10) / 100;
@@ -84,7 +95,9 @@ export const PayrollAndTeamView: React.FC<PayrollAndTeamViewProps> = ({
     if (first) {
       setSelectedStaffUid(first.uid);
       setBaseSalary(String(first.baseSalary ?? 18000));
+      setBonus('0');
       setCommissionBonus(String(getSuggestedCommission(first)));
+      setPayNotes('');
     }
     setDeductions('0');
     setShowPayrollModal(true);
@@ -95,6 +108,7 @@ export const PayrollAndTeamView: React.FC<PayrollAndTeamViewProps> = ({
     const u = teamMembers.find((x) => x.uid === uid);
     if (u) {
       setBaseSalary(String(u.baseSalary ?? 18000));
+      setBonus('0');
       setCommissionBonus(String(getSuggestedCommission(u)));
     }
   };
@@ -112,9 +126,11 @@ export const PayrollAndTeamView: React.FC<PayrollAndTeamViewProps> = ({
         staffRole: u.role,
         monthKey,
         baseSalary: Number(baseSalary) || 0,
+        bonus: Number(bonus) || 0,
         commissionBonus: u.role === 'trainer' ? Number(commissionBonus) || 0 : 0,
         deductions: Number(deductions) || 0,
         status: 'pending',
+        notes: payNotes,
       });
       setShowPayrollModal(false);
     } finally {
@@ -131,10 +147,12 @@ export const PayrollAndTeamView: React.FC<PayrollAndTeamViewProps> = ({
       staffRole: rec.staffRole,
       monthKey: rec.monthKey,
       baseSalary: rec.baseSalary,
+      bonus: rec.bonus ?? 0,
       commissionBonus: rec.commissionBonus,
       deductions: rec.deductions,
       status: 'paid',
       paidDate: todayISO(),
+      notes: rec.notes,
     });
   };
 
@@ -158,9 +176,10 @@ export const PayrollAndTeamView: React.FC<PayrollAndTeamViewProps> = ({
     }
   };
 
-  const visiblePayroll = isAdmin
-    ? payroll
-    : payroll.filter((p) => p.staffUid === profile.uid);
+  const visiblePayroll = useMemo(() => {
+    const list = isAdmin ? payroll : payroll.filter((p) => p.staffUid === profile.uid);
+    return [...list].sort((a, b) => b.monthKey.localeCompare(a.monthKey));
+  }, [isAdmin, payroll, profile.uid]);
 
   const totalPaid = visiblePayroll
     .filter((p) => p.status === 'paid')
@@ -168,14 +187,36 @@ export const PayrollAndTeamView: React.FC<PayrollAndTeamViewProps> = ({
   const totalPending = visiblePayroll
     .filter((p) => p.status === 'pending')
     .reduce((a, b) => a + b.netPaid, 0);
+  const totalBonuses = visiblePayroll.reduce((a, b) => a + (b.bonus ?? 0), 0);
+
+  // Trainer live commission telemetry
+  const trainerEnrolledCount = members.filter((m) => m.enrolledByUid === profile.uid).length;
+  const trainerAdmissionVol = payments
+    .filter((p) => p.recordedByUid === profile.uid && p.commissionEligible)
+    .reduce((a, b) => a + b.amount, 0);
+  const trainerStoreVol = sales
+    .filter((s) => s.recordedByUid === profile.uid && s.commissionEligible)
+    .reduce((a, b) => a + b.totalAmount, 0);
+  const trainerRatePct = profile.commissionRatePct || appSettings.defaultTrainerCommissionPct || 10;
+  const trainerEstComm = Math.round(((trainerAdmissionVol + trainerStoreVol) * trainerRatePct) / 100);
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="font-display text-xl font-bold">Payroll, Commissions & Team Roles</h1>
+          <h1 className="font-display text-xl font-bold">
+            {isReception
+              ? 'My Monthly Payroll'
+              : isTrainer
+              ? 'Salary, Commission & Team Roster'
+              : 'Payroll, Commissions & Team Roles'}
+          </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Trainers earn salary plus commissions on brought-in admissions and store sales; Reception Staff receive fixed salaried payroll.
+            {isReception
+              ? 'View your monthly salary, bonuses, deductions, and pending or paid payment status.'
+              : isTrainer
+              ? 'Track your monthly salary & commission payouts alongside your brought-in member and store commission metrics.'
+              : 'Manage monthly payroll, bonuses, trainer commissions, staff roles, and Version 2 feature toggles.'}
           </p>
         </div>
         {isAdmin && (
@@ -201,59 +242,89 @@ export const PayrollAndTeamView: React.FC<PayrollAndTeamViewProps> = ({
         )}
       </div>
 
-      {/* Payroll Summary */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      {/* Summary KPIs */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5">
-          <div className="text-xs text-slate-500 dark:text-slate-400">Total Disbursed Payroll</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">
+            {isAdmin ? 'Total Disbursed Payroll' : 'Received Payroll'}
+          </div>
           <div className="mt-1.5 font-mono-num text-2xl font-bold text-emerald-600 dark:text-emerald-400">
             {formatNPR(totalPaid)}
           </div>
         </div>
         <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5">
-          <div className="text-xs text-slate-500 dark:text-slate-400">Pending Payouts</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">Pending Payment</div>
           <div className="mt-1.5 font-mono-num text-2xl font-bold text-amber-600 dark:text-amber-400">
             {formatNPR(totalPending)}
           </div>
         </div>
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5">
+          <div className="text-xs text-slate-500 dark:text-slate-400">
+            {isTrainer ? `Estimated Commission (${trainerRatePct}%)` : 'Total Bonuses Logged'}
+          </div>
+          <div className="mt-1.5 font-mono-num text-2xl font-bold text-cyan-600 dark:text-cyan-400">
+            {isTrainer ? formatNPR(trainerEstComm) : formatNPR(totalBonuses)}
+          </div>
+        </div>
       </div>
 
-      {/* Payroll Table */}
+      {/* Payroll Ledger (Reception sees ONLY monthly payroll with salary, bonuses, deductions, pending/paid; NO commission column) */}
       <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center gap-2">
           <Wallet className="w-4 h-4 text-cyan-600" />
-          <h2 className="font-display text-base font-bold">Salary & Commission Payout Ledger</h2>
+          <h2 className="font-display text-base font-bold">
+            {isReception ? 'Monthly Payroll Ledger' : 'Salary & Commission Payout Ledger'}
+          </h2>
         </div>
         {visiblePayroll.length === 0 ? (
           <p className="py-12 text-center text-xs text-slate-500 dark:text-slate-400">
-            No payroll records yet.
+            No monthly payroll records posted yet.
           </p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                  <th className="py-3 px-4">Staff / Trainer</th>
+                  {!isReception && <th className="py-3 px-4">Staff / Trainer</th>}
                   <th className="py-3 px-4">Month</th>
                   <th className="py-3 px-4 text-right">Base Salary</th>
-                  <th className="py-3 px-4 text-right">Commission</th>
-                  <th className="py-3 px-4 text-right">Net Payout</th>
+                  <th className="py-3 px-4 text-right">Bonuses</th>
+                  {!isReception && <th className="py-3 px-4 text-right">Commission</th>}
+                  <th className="py-3 px-4 text-right">Deductions</th>
+                  <th className="py-3 px-4 text-right">Net Amount</th>
                   <th className="py-3 px-4 text-right">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
                 {visiblePayroll.map((pr) => (
                   <tr key={pr.id}>
+                    {!isReception && (
+                      <td className="py-3.5 px-4">
+                        <div className="font-semibold">{pr.staffName}</div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {pr.staffRole === 'trainer' ? 'Trainer · Commission Eligible' : 'Reception Staff · Salaried'}
+                        </div>
+                      </td>
+                    )}
                     <td className="py-3.5 px-4">
-                      <div className="font-semibold">{pr.staffName}</div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {pr.staffRole === 'trainer' ? 'Trainer · Commission Eligible' : 'Reception Staff · Salaried'}
-                        {pr.staffEmail ? ` · ${pr.staffEmail}` : ''}
-                      </div>
+                      <div className="font-mono-num text-xs font-semibold">{pr.monthKey}</div>
+                      {pr.notes && (
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 max-w-[180px] truncate">
+                          {pr.notes}
+                        </div>
+                      )}
                     </td>
-                    <td className="py-3.5 px-4 font-mono-num text-xs">{pr.monthKey}</td>
                     <td className="py-3.5 px-4 text-right font-mono-num">{formatNPR(pr.baseSalary)}</td>
-                    <td className="py-3.5 px-4 text-right font-mono-num text-cyan-600 dark:text-cyan-400">
-                      {pr.staffRole === 'trainer' ? formatNPR(pr.commissionBonus) : 'N/A (Salaried)'}
+                    <td className="py-3.5 px-4 text-right font-mono-num text-emerald-600 dark:text-emerald-400">
+                      {formatNPR(pr.bonus ?? 0)}
+                    </td>
+                    {!isReception && (
+                      <td className="py-3.5 px-4 text-right font-mono-num text-cyan-600 dark:text-cyan-400">
+                        {pr.staffRole === 'trainer' ? formatNPR(pr.commissionBonus) : 'Salaried'}
+                      </td>
+                    )}
+                    <td className="py-3.5 px-4 text-right font-mono-num text-rose-600 dark:text-rose-400">
+                      {pr.deductions > 0 ? `-${formatNPR(pr.deductions)}` : '—'}
                     </td>
                     <td className="py-3.5 px-4 text-right font-mono-num font-bold">{formatNPR(pr.netPaid)}</td>
                     <td className="py-3.5 px-4 text-right">
@@ -271,7 +342,9 @@ export const PayrollAndTeamView: React.FC<PayrollAndTeamViewProps> = ({
                           Mark Paid
                         </button>
                       ) : (
-                        <span className="text-xs font-semibold text-amber-600 dark:text-amber-400">Pending</span>
+                        <span className="text-xs font-semibold text-amber-600 dark:text-amber-400">
+                          Pending Payment
+                        </span>
                       )}
                     </td>
                   </tr>
@@ -282,12 +355,63 @@ export const PayrollAndTeamView: React.FC<PayrollAndTeamViewProps> = ({
         )}
       </div>
 
+      {/* Trainer-Only Section: My Commission Breakdown & Team Roles */}
+      {isTrainer && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
+            <h2 className="font-display text-base font-bold">My Commission Breakdown</h2>
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60">
+                <div className="text-slate-500 dark:text-slate-400">Members Enrolled</div>
+                <div className="font-mono-num text-lg font-bold mt-1">{trainerEnrolledCount}</div>
+              </div>
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60">
+                <div className="text-slate-500 dark:text-slate-400">Commission Rate</div>
+                <div className="font-mono-num text-lg font-bold mt-1">{trainerRatePct}%</div>
+              </div>
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60">
+                <div className="text-slate-500 dark:text-slate-400">Admission Collections</div>
+                <div className="font-mono-num text-base font-bold mt-1">{formatNPR(trainerAdmissionVol)}</div>
+              </div>
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60">
+                <div className="text-slate-500 dark:text-slate-400">Supplements & Gear Sales</div>
+                <div className="font-mono-num text-base font-bold mt-1">{formatNPR(trainerStoreVol)}</div>
+              </div>
+            </div>
+          </div>
+
+          <div className="lg:col-span-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6">
+            <div className="flex items-center gap-2 mb-4">
+              <Users className="w-4 h-4 text-cyan-600" />
+              <h2 className="font-display text-base font-bold">Team Roles Directory</h2>
+            </div>
+            {staffList.length === 0 ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400">No active team members listed yet.</p>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {staffList.map((s) => (
+                  <div key={s.uid} className="py-2.5 flex items-center justify-between text-xs">
+                    <span className="font-semibold text-sm">{s.displayName}</span>
+                    <span className="text-slate-500 dark:text-slate-400">
+                      {s.role === 'trainer'
+                        ? 'Trainer (Commission)'
+                        : s.role === 'reception_staff'
+                        ? 'Reception Staff'
+                        : 'Admin'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Admin Controls: Team Roster & V2 Feature Flags */}
       {isAdmin && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Team Roster & Role Assignment */}
           <div className="lg:col-span-7 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6">
-            <h2 className="font-display text-base font-bold mb-4">Registered Users & Role Permissions</h2>
+            <h2 className="font-display text-base font-bold mb-4">Registered Users & Team Roles</h2>
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
               {allUsers.map((u) => (
                 <div key={u.uid} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -342,7 +466,6 @@ export const PayrollAndTeamView: React.FC<PayrollAndTeamViewProps> = ({
             )}
           </div>
 
-          {/* Admin V2 Feature Toggles */}
           <div className="lg:col-span-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-5">
             <div className="flex items-center gap-2">
               <Settings2 className="w-4 h-4 text-cyan-600" />
@@ -374,9 +497,9 @@ export const PayrollAndTeamView: React.FC<PayrollAndTeamViewProps> = ({
 
               <div className="flex items-center justify-between gap-4 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
                 <div>
-                  <div className="text-sm font-semibold">10-Muscle Training Guide</div>
+                  <div className="text-sm font-semibold">Core & Muscle Training Guide</div>
                   <div className="text-xs text-slate-500 dark:text-slate-400">
-                    Home, Cardio & Heavy Full-Body guide in Client Portal
+                    Core, Home, Cardio & Heavy Full-Body guide in Client Portal
                   </div>
                 </div>
                 <button
@@ -401,11 +524,11 @@ export const PayrollAndTeamView: React.FC<PayrollAndTeamViewProps> = ({
       )}
 
       {/* Run Payroll Modal */}
-      {showPayrollModal && (
+      {showPayrollModal && isAdmin && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-2xl">
             <div className="flex items-center justify-between mb-4">
-              <h2 className="font-display text-lg font-bold">Generate Salary & Commission</h2>
+              <h2 className="font-display text-lg font-bold">Generate Salary, Bonus & Commission</h2>
               <button
                 type="button"
                 onClick={() => setShowPayrollModal(false)}
@@ -454,9 +577,19 @@ export const PayrollAndTeamView: React.FC<PayrollAndTeamViewProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-medium mb-1">Trainer Commission (NPR)</label>
+                  <label className="block text-xs font-medium mb-1">Bonus (NPR)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={bonus}
+                    onChange={(e) => setBonus(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium mb-1">Commission</label>
                   <input
                     type="number"
                     min="0"
@@ -467,7 +600,7 @@ export const PayrollAndTeamView: React.FC<PayrollAndTeamViewProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium mb-1">Deductions (NPR)</label>
+                  <label className="block text-xs font-medium mb-1">Deductions</label>
                   <input
                     type="number"
                     min="0"
@@ -476,6 +609,17 @@ export const PayrollAndTeamView: React.FC<PayrollAndTeamViewProps> = ({
                     className="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium mb-1">Payroll Note (optional)</label>
+                <input
+                  type="text"
+                  value={payNotes}
+                  onChange={(e) => setPayNotes(e.target.value)}
+                  placeholder="e.g., Dashain bonus or overtime"
+                  className="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                />
               </div>
 
               <div className="flex justify-end gap-2 pt-2">
@@ -500,7 +644,7 @@ export const PayrollAndTeamView: React.FC<PayrollAndTeamViewProps> = ({
       )}
 
       {/* Invite Trainer / Reception Staff Modal */}
-      {showInviteModal && (
+      {showInviteModal && isAdmin && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-2xl">
             <div className="flex items-center justify-between mb-4">

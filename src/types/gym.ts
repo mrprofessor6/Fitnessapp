@@ -144,12 +144,26 @@ export interface PayrollRecord {
   staffRole: 'trainer' | 'reception_staff';
   monthKey: string; // YYYY-MM
   baseSalary: number;
+  bonus?: number;
   commissionBonus: number;
   deductions: number;
   netPaid: number;
   status: 'pending' | 'paid';
   paidDate?: string;
+  notes?: string;
   createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type PlanAudience = 'student' | 'regular';
+
+export interface MembershipPlan {
+  id: string;
+  name: string;
+  audience: PlanAudience;
+  durationMonths: number;
+  price: number;
+  isActive: boolean;
   updatedAt?: unknown;
 }
 

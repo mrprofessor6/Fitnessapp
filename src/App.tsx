@@ -12,7 +12,7 @@ import {
 import { Loader2 } from 'lucide-react';
 import { AdmissionsView } from './components/AdmissionsView';
 import { AppShell, NavTab } from './components/AppShell';
-import { AuthScreen } from './components/AuthScreen';
+import { AuthScreen, parsePortalFromUrl, syncPortalInUrl } from './components/AuthScreen';
 import { ClientPortalView } from './components/ClientPortalView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { OverviewDashboard } from './components/OverviewDashboard';
@@ -23,6 +23,7 @@ import { StoreInventoryView } from './components/StoreInventoryView';
 import { auth, db, handleFirestoreError, OperationType, signOutUser } from './firebase';
 import {
   ensureAppSettings,
+  ensureDefaultMembershipPlans,
   ensureUserProfile,
   markNotificationRead,
   seedDemoData,
@@ -32,6 +33,7 @@ import {
   AppSettings,
   CalendarMode,
   Member,
+  MembershipPlan,
   PaymentRecord,
   PayrollRecord,
   Product,
@@ -62,6 +64,10 @@ function ManojFitnessApp() {
     return saved === 'AD' ? 'AD' : 'BS';
   });
 
+  const [urlPortalRole, setUrlPortalRole] = useState<UserRole | null>(() => parsePortalFromUrl());
+  const [selectedPortal, setSelectedPortal] = useState<UserRole>(() => parsePortalFromUrl() ?? 'client');
+  const [portalMismatchDismissed, setPortalMismatchDismissed] = useState(false);
+
   const [authReady, setAuthReady] = useState(false);
   const [fbUser, setFbUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -71,6 +77,7 @@ function ManojFitnessApp() {
 
   // Firestore Collections State
   const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [membershipPlans, setMembershipPlans] = useState<MembershipPlan[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [staffList, setStaffList] = useState<StaffDirectoryEntry[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
@@ -106,8 +113,12 @@ function ManojFitnessApp() {
           const prof = await ensureUserProfile(user);
           setProfile(prof);
           setActiveTab(prof.role === 'client' ? 'client' : 'overview');
+          setPortalMismatchDismissed(false);
           if (prof.role === 'admin') {
-            await ensureAppSettings(prof.uid);
+            await Promise.all([
+              ensureAppSettings(prof.uid),
+              ensureDefaultMembershipPlans(),
+            ]);
           }
         } catch (err) {
           console.error('Failed loading profile:', err);
@@ -115,6 +126,7 @@ function ManojFitnessApp() {
       } else {
         setProfile(null);
         setPreviewRole(null);
+        setPortalMismatchDismissed(false);
       }
       setAuthReady(true);
     });
@@ -155,7 +167,16 @@ function ManojFitnessApp() {
       )
     );
 
-    // 2. Products
+    // 2. Membership Plans (Student vs Regular durations & pricing)
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'membershipPlans'), limit(40)),
+        (snap) => setMembershipPlans(snap.docs.map((d) => d.data() as MembershipPlan)),
+        (err) => handleFirestoreError(err, OperationType.LIST, 'membershipPlans')
+      )
+    );
+
+    // 3. Products
     unsubs.push(
       onSnapshot(
         query(collection(db, 'products'), limit(60)),
@@ -164,7 +185,7 @@ function ManojFitnessApp() {
       )
     );
 
-    // 3. Staff Directory
+    // 4. Staff Directory (non-PII roles & names)
     unsubs.push(
       onSnapshot(
         query(collection(db, 'staffDirectory'), limit(40)),
@@ -289,11 +310,41 @@ function ManojFitnessApp() {
     );
   }
 
+  const handleSelectPortal = (nextRole: UserRole) => {
+    setSelectedPortal(nextRole);
+    setUrlPortalRole(nextRole);
+    syncPortalInUrl(nextRole);
+  };
+
   if (!fbUser || !profile) {
     return (
       <AuthScreen
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+        selectedPortal={selectedPortal}
+        onSelectPortal={handleSelectPortal}
+      />
+    );
+  }
+
+  if (urlPortalRole && urlPortalRole !== profile.role && !portalMismatchDismissed) {
+    return (
+      <AuthScreen
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+        selectedPortal={urlPortalRole}
+        onSelectPortal={handleSelectPortal}
+        portalMismatch={{
+          expectedRole: urlPortalRole,
+          actualProfile: profile,
+          onOpenAuthorized: () => {
+            setUrlPortalRole(profile.role);
+            setSelectedPortal(profile.role);
+            syncPortalInUrl(profile.role);
+            setPortalMismatchDismissed(true);
+          },
+          onSignOut: signOutUser,
+        }}
       />
     );
   }
@@ -338,8 +389,10 @@ function ManojFitnessApp() {
       {activeTab === 'admissions' && (
         <AdmissionsView
           profile={profile}
+          effectiveRole={effectiveRole}
           calendarMode={calendarMode}
           members={members}
+          membershipPlans={membershipPlans}
         />
       )}
 
@@ -371,8 +424,10 @@ function ManojFitnessApp() {
           effectiveRole={effectiveRole}
           calendarMode={calendarMode}
           allUsers={allUsers}
+          staffList={staffList}
           roleInvites={roleInvites}
           payroll={payroll}
+          members={members}
           payments={payments}
           sales={sales}
           appSettings={appSettings}

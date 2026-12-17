@@ -1,13 +1,24 @@
 import React, { useMemo, useState } from 'react';
-import { Calendar, Plus, RefreshCw, Search, UserPlus, Wallet, X } from 'lucide-react';
-import { collectDueOrRenew, createAdmission } from '../services/gymService';
+import { Calendar, Plus, RefreshCw, Search, Settings, Trash2, UserPlus, Wallet, X } from 'lucide-react';
+import {
+  collectDueOrRenew,
+  createAdmission,
+  DEFAULT_MEMBERSHIP_PLANS,
+  deleteMembershipPlan,
+  ensureDefaultMembershipPlans,
+  saveMembershipPlan,
+} from '../services/gymService';
 import {
   CalendarMode,
   Member,
+  MembershipPlan,
   PaymentMethod,
+  PlanAudience,
   UserProfile,
+  UserRole,
 } from '../types/gym';
 import {
+  addMonthsISO,
   daysRemaining,
   formatGymDate,
   formatNPR,
@@ -16,52 +27,82 @@ import {
 
 interface AdmissionsViewProps {
   profile: UserProfile;
+  effectiveRole: UserRole;
   calendarMode: CalendarMode;
   members: Member[];
+  membershipPlans: MembershipPlan[];
 }
-
-const PLAN_PRESETS = [
-  { name: 'Monthly Standard', months: 1, fee: 3000 },
-  { name: 'Quarterly Strength', months: 3, fee: 8500 },
-  { name: 'Half-Year Cardio + Lift', months: 6, fee: 14500 },
-  { name: 'Annual Transformation', months: 12, fee: 24000 },
-];
 
 export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
   profile,
+  effectiveRole,
   calendarMode,
   members,
+  membershipPlans,
 }) => {
+  const isAdmin = effectiveRole === 'admin';
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'due' | 'active' | 'expiring'>('all');
   const [staffFilter, setStaffFilter] = useState<string>('all');
 
   const [showAdmissionModal, setShowAdmissionModal] = useState(false);
+  const [showPlanModal, setShowPlanModal] = useState(false);
   const [dueModal, setDueModal] = useState<{ member: Member; mode: 'due_clearance' | 'renewal' } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const activePlans = useMemo(() => {
+    const source = membershipPlans.length > 0 ? membershipPlans : DEFAULT_MEMBERSHIP_PLANS;
+    return source
+      .filter((p) => p.isActive)
+      .sort((a, b) => a.audience.localeCompare(b.audience) || a.durationMonths - b.durationMonths);
+  }, [membershipPlans]);
+
+  const studentPlans = useMemo(() => activePlans.filter((p) => p.audience === 'student'), [activePlans]);
+  const regularPlans = useMemo(() => activePlans.filter((p) => p.audience === 'regular'), [activePlans]);
 
   // New admission form state
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
-  const [planName, setPlanName] = useState(PLAN_PRESETS[0].name);
-  const [planMonths, setPlanMonths] = useState(PLAN_PRESETS[0].months);
+  const [selectedPlanId, setSelectedPlanId] = useState('');
+  const [planName, setPlanName] = useState(DEFAULT_MEMBERSHIP_PLANS[0].name);
+  const [planMonths, setPlanMonths] = useState(DEFAULT_MEMBERSHIP_PLANS[0].durationMonths);
   const [admissionDate, setAdmissionDate] = useState(todayISO());
-  const [totalFee, setTotalFee] = useState(String(PLAN_PRESETS[0].fee));
-  const [paidAmount, setPaidAmount] = useState(String(PLAN_PRESETS[0].fee));
+  const [totalFee, setTotalFee] = useState(String(DEFAULT_MEMBERSHIP_PLANS[0].price));
+  const [paidAmount, setPaidAmount] = useState(String(DEFAULT_MEMBERSHIP_PLANS[0].price));
   const [method, setMethod] = useState<PaymentMethod>('cash');
 
   // Collect due / renew form state
   const [collectAmount, setCollectAmount] = useState('');
   const [collectMethod, setCollectMethod] = useState<PaymentMethod>('cash');
   const [collectDate, setCollectDate] = useState(todayISO());
+  const [renewPlanId, setRenewPlanId] = useState('');
   const [renewMonths, setRenewMonths] = useState(1);
-  const [renewFee, setRenewFee] = useState('3000');
+  const [renewFee, setRenewFee] = useState('1200');
+
+  // Admin Plan editor state
+  const [editingPlanId, setEditingPlanId] = useState<string | undefined>(undefined);
+  const [pName, setPName] = useState('');
+  const [pAudience, setPAudience] = useState<PlanAudience>('student');
+  const [pMonths, setPMonths] = useState('1');
+  const [pPrice, setPPrice] = useState('1200');
+  const [pActive, setPActive] = useState(true);
 
   const staffOptions = useMemo(() => {
     const map = new Map<string, string>();
-    members.forEach((m) => map.set(m.enrolledByUid, `${m.enrolledByName} (${m.enrolledByRole === 'trainer' ? 'Trainer' : m.enrolledByRole === 'reception_staff' ? 'Reception' : 'Admin'})`));
+    members.forEach((m) =>
+      map.set(
+        m.enrolledByUid,
+        `${m.enrolledByName} (${
+          m.enrolledByRole === 'trainer'
+            ? 'Trainer'
+            : m.enrolledByRole === 'reception_staff'
+            ? 'Reception'
+            : 'Admin'
+        })`
+      )
+    );
     return Array.from(map.entries());
   }, [members]);
 
@@ -83,13 +124,36 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
     });
   }, [members, search, statusFilter, staffFilter]);
 
-  const handleSelectPreset = (name: string) => {
-    const p = PLAN_PRESETS.find((x) => x.name === name);
+  const openAdmissionModal = () => {
+    const first = activePlans[0] ?? DEFAULT_MEMBERSHIP_PLANS[0];
+    setSelectedPlanId(first.id);
+    setPlanName(first.name);
+    setPlanMonths(first.durationMonths);
+    setTotalFee(String(first.price));
+    setPaidAmount(String(first.price));
+    setAdmissionDate(todayISO());
+    setErrorMsg(null);
+    setShowAdmissionModal(true);
+  };
+
+  const handleSelectPlan = (planId: string) => {
+    setSelectedPlanId(planId);
+    const p = activePlans.find((x) => x.id === planId);
     if (p) {
       setPlanName(p.name);
-      setPlanMonths(p.months);
-      setTotalFee(String(p.fee));
-      setPaidAmount(String(p.fee));
+      setPlanMonths(p.durationMonths);
+      setTotalFee(String(p.price));
+      setPaidAmount(String(p.price));
+    }
+  };
+
+  const handleSelectRenewPlan = (planId: string) => {
+    setRenewPlanId(planId);
+    const p = activePlans.find((x) => x.id === planId);
+    if (p && dueModal) {
+      setRenewMonths(p.durationMonths);
+      setRenewFee(String(p.price));
+      setCollectAmount(String(dueModal.member.dueAmount + p.price));
     }
   };
 
@@ -124,12 +188,15 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
   const openDueModal = (member: Member, mode: 'due_clearance' | 'renewal') => {
     setDueModal({ member, mode });
     setCollectDate(todayISO());
+    setErrorMsg(null);
     if (mode === 'due_clearance') {
       setCollectAmount(String(member.dueAmount));
     } else {
-      setRenewMonths(1);
-      setRenewFee('3000');
-      setCollectAmount(String(member.dueAmount + 3000));
+      const first = activePlans[0] ?? DEFAULT_MEMBERSHIP_PLANS[0];
+      setRenewPlanId(first.id);
+      setRenewMonths(first.durationMonths);
+      setRenewFee(String(first.price));
+      setCollectAmount(String(member.dueAmount + first.price));
     }
   };
 
@@ -157,7 +224,44 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
     }
   };
 
+  const startEditPlan = (plan?: MembershipPlan) => {
+    if (!plan) {
+      setEditingPlanId(undefined);
+      setPName('');
+      setPAudience('student');
+      setPMonths('1');
+      setPPrice('1200');
+      setPActive(true);
+    } else {
+      setEditingPlanId(plan.id);
+      setPName(plan.name);
+      setPAudience(plan.audience);
+      setPMonths(String(plan.durationMonths));
+      setPPrice(String(plan.price));
+      setPActive(plan.isActive);
+    }
+  };
+
+  const handleSavePlan = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitting(true);
+    try {
+      await saveMembershipPlan({
+        id: editingPlanId,
+        name: pName,
+        audience: pAudience,
+        durationMonths: Number(pMonths) || 1,
+        price: Number(pPrice) || 0,
+        isActive: pActive,
+      });
+      startEditPlan(undefined);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const totalDueSum = filteredMembers.reduce((acc, m) => acc + m.dueAmount, 0);
+  const computedExpiry = addMonthsISO(admissionDate, Math.max(1, planMonths));
 
   return (
     <div className="space-y-6">
@@ -166,17 +270,32 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
         <div>
           <h1 className="font-display text-xl font-bold">Admissions & Member CRM</h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Track admission dates, paid fees, due balances, and which Trainer or Reception Staff enrolled each member.
+            Select Student or Regular/Worker membership plans for automatic pricing, expiry calculation, and due tracking.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowAdmissionModal(true)}
-          className="inline-flex items-center justify-center gap-2 h-11 px-5 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          <span>New Admission</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                startEditPlan(undefined);
+                setShowPlanModal(true);
+              }}
+              className="inline-flex items-center justify-center gap-2 h-11 px-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold transition-colors whitespace-nowrap"
+            >
+              <Settings className="w-4 h-4 text-cyan-600" />
+              <span>Manage Plans</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={openAdmissionModal}
+            className="inline-flex items-center justify-center gap-2 h-11 px-5 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            <span>New Admission</span>
+          </button>
+        </div>
       </div>
 
       {/* Filters Bar */}
@@ -382,17 +501,30 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium mb-1">Membership Plan</label>
+                  <label className="block text-xs font-medium mb-1">Membership Plan (Auto-Calculates)</label>
                   <select
-                    value={planName}
-                    onChange={(e) => handleSelectPreset(e.target.value)}
+                    value={selectedPlanId}
+                    onChange={(e) => handleSelectPlan(e.target.value)}
                     className="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
                   >
-                    {PLAN_PRESETS.map((p) => (
-                      <option key={p.name} value={p.name}>
-                        {p.name} ({p.months}m)
-                      </option>
-                    ))}
+                    {studentPlans.length > 0 && (
+                      <optgroup label="Student Plans">
+                        {studentPlans.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} ({p.durationMonths}m) — {formatNPR(p.price)}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {regularPlans.length > 0 && (
+                      <optgroup label="Members & Workers">
+                        {regularPlans.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} ({p.durationMonths}m) — {formatNPR(p.price)}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
                   </select>
                 </div>
                 <div>
@@ -414,7 +546,7 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-medium mb-1">Total Fee (NPR)</label>
+                  <label className="block text-xs font-medium mb-1">Plan Fee (NPR)</label>
                   <input
                     type="number"
                     min="0"
@@ -449,14 +581,19 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
                 </div>
               </div>
 
-              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 flex items-center justify-between text-xs">
-                <span>
-                  Enrolled under: <strong>{profile.displayName}</strong> (
-                  {profile.role === 'trainer' ? 'Commission Eligible' : profile.role === 'reception_staff' ? 'Salaried Reception' : 'Admin'})
-                </span>
-                <span className="font-mono-num font-bold text-amber-600 dark:text-amber-400">
-                  Due: {formatNPR(Math.max(0, (Number(totalFee) || 0) - (Number(paidAmount) || 0)))}
-                </span>
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 space-y-1 text-xs">
+                <div className="flex items-center justify-between">
+                  <span>
+                    Enrolled by <strong>{profile.displayName}</strong> (
+                    {profile.role === 'trainer' ? 'Commission Eligible' : profile.role === 'reception_staff' ? 'Salaried Reception' : 'Admin'})
+                  </span>
+                  <span className="font-mono-num font-bold text-amber-600 dark:text-amber-400">
+                    Due: {formatNPR(Math.max(0, (Number(totalFee) || 0) - (Number(paidAmount) || 0)))}
+                  </span>
+                </div>
+                <div className="text-slate-500 dark:text-slate-400 font-mono-num">
+                  Duration: {planMonths} month(s) · Valid until {formatGymDate(computedExpiry, calendarMode)}
+                </div>
               </div>
 
               <div className="flex justify-end gap-2 pt-2">
@@ -506,29 +643,45 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
               </div>
 
               {dueModal.mode === 'renewal' && (
-                <div className="grid grid-cols-2 gap-3">
+                <>
                   <div>
-                    <label className="block text-xs font-medium mb-1">Extend Months</label>
-                    <input
-                      type="number"
-                      min="1"
-                      max="36"
-                      value={renewMonths}
-                      onChange={(e) => setRenewMonths(Number(e.target.value))}
-                      className="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
-                    />
+                    <label className="block text-xs font-medium mb-1">Select Renewal Plan</label>
+                    <select
+                      value={renewPlanId}
+                      onChange={(e) => handleSelectRenewPlan(e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                    >
+                      {activePlans.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} ({p.durationMonths}m) — {formatNPR(p.price)}
+                        </option>
+                      ))}
+                    </select>
                   </div>
-                  <div>
-                    <label className="block text-xs font-medium mb-1">Renewal Fee (NPR)</label>
-                    <input
-                      type="number"
-                      min="0"
-                      value={renewFee}
-                      onChange={(e) => setRenewFee(e.target.value)}
-                      className="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
-                    />
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium mb-1">Extend Months</label>
+                      <input
+                        type="number"
+                        min="1"
+                        max="36"
+                        value={renewMonths}
+                        onChange={(e) => setRenewMonths(Number(e.target.value))}
+                        className="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium mb-1">Renewal Fee (NPR)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={renewFee}
+                        onChange={(e) => setRenewFee(e.target.value)}
+                        className="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
+                      />
+                    </div>
                   </div>
-                </div>
+                </>
               )}
 
               <div className="grid grid-cols-2 gap-3">
@@ -584,6 +737,160 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
                   className="px-5 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-semibold"
                 >
                   {submitting ? 'Recording...' : 'Confirm Payment'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Admin Manage Membership Plans Modal */}
+      {showPlanModal && isAdmin && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-2xl rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-2xl max-h-[90vh] overflow-y-auto space-y-5">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="font-display text-lg font-bold">Manage Membership Plans</h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Configure duration (months) and prices for Students and Members/Workers.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPlanModal(false)}
+                className="p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {membershipPlans.length === 0 && (
+              <div className="p-3.5 rounded-xl bg-cyan-50 dark:bg-cyan-950/40 border border-cyan-200 dark:border-cyan-800 flex items-center justify-between gap-3">
+                <span className="text-xs">Load the initial Student & Members/Workers plans into Firestore?</span>
+                <button
+                  type="button"
+                  onClick={() => ensureDefaultMembershipPlans()}
+                  className="px-3 py-1.5 rounded-lg bg-cyan-600 text-white text-xs font-semibold shrink-0"
+                >
+                  Load Initial Plans
+                </button>
+              </div>
+            )}
+
+            {/* Existing Plans List */}
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+              {(membershipPlans.length > 0 ? membershipPlans : DEFAULT_MEMBERSHIP_PLANS).map((plan) => (
+                <div key={plan.id} className="p-3.5 flex items-center justify-between gap-3 bg-white dark:bg-slate-900">
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold truncate">{plan.name}</div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400 font-mono-num">
+                      {plan.audience === 'student' ? 'Student' : 'Members & Workers'} · {plan.durationMonths} month(s) · {formatNPR(plan.price)}
+                      {!plan.isActive ? ' · Inactive' : ''}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => startEditPlan(plan as MembershipPlan)}
+                      className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-semibold"
+                    >
+                      Edit
+                    </button>
+                    {membershipPlans.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => deleteMembershipPlan(plan.id)}
+                        title="Delete Plan"
+                        className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Add / Edit Form */}
+            <form onSubmit={handleSavePlan} className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 space-y-3">
+              <div className="text-xs font-bold">
+                {editingPlanId ? 'Edit Membership Plan' : 'Add New Plan'}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium mb-1">Plan Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={pName}
+                    onChange={(e) => setPName(e.target.value)}
+                    placeholder="e.g., Student — 3 Months"
+                    className="w-full h-9 px-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium mb-1">Category</label>
+                  <select
+                    value={pAudience}
+                    onChange={(e) => setPAudience(e.target.value as PlanAudience)}
+                    className="w-full h-9 px-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs"
+                  >
+                    <option value="student">Student</option>
+                    <option value="regular">Members & Workers</option>
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-medium mb-1">Months</label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="60"
+                    required
+                    value={pMonths}
+                    onChange={(e) => setPMonths(e.target.value)}
+                    className="w-full h-9 px-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium mb-1">Price (NPR)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    required
+                    value={pPrice}
+                    onChange={(e) => setPPrice(e.target.value)}
+                    className="w-full h-9 px-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-mono-num"
+                  />
+                </div>
+                <div className="flex items-end">
+                  <label className="inline-flex items-center gap-2 text-xs font-medium pb-2">
+                    <input
+                      type="checkbox"
+                      checked={pActive}
+                      onChange={(e) => setPActive(e.target.checked)}
+                    />
+                    <span>Active</span>
+                  </label>
+                </div>
+              </div>
+              <div className="flex justify-end gap-2">
+                {editingPlanId && (
+                  <button
+                    type="button"
+                    onClick={() => startEditPlan(undefined)}
+                    className="px-3 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-700 text-xs font-semibold"
+                  >
+                    New Instead
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="px-4 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-semibold"
+                >
+                  {submitting ? 'Saving...' : editingPlanId ? 'Update Plan' : 'Add Plan'}
                 </button>
               </div>
             </form>

@@ -70,12 +70,19 @@ export const AppShell: React.FC<AppShellProps> = ({
   const unreadCount = notifications.filter((n) => !n.isRead).length;
   const todayFormatted = formatGymDate(todayISO(), calendarMode, calendarMode === 'BS');
 
+  const payrollLabel =
+    effectiveRole === 'reception_staff'
+      ? 'My Payroll'
+      : effectiveRole === 'trainer'
+      ? 'Pay & Team'
+      : 'Team & Pay';
+
   const navItems: { id: NavTab; label: string; icon: React.ReactNode; roles: UserRole[] }[] = [
     { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="w-5 h-5" />, roles: ['admin', 'trainer', 'reception_staff'] },
     { id: 'admissions', label: 'Members', icon: <Users className="w-5 h-5" />, roles: ['admin', 'trainer', 'reception_staff'] },
     { id: 'store', label: 'Store POS', icon: <Package className="w-5 h-5" />, roles: ['admin', 'trainer', 'reception_staff'] },
     { id: 'pt', label: 'Training', icon: <Dumbbell className="w-5 h-5" />, roles: ['admin', 'trainer', 'reception_staff'] },
-    { id: 'payroll', label: 'Team & Pay', icon: <Wallet className="w-5 h-5" />, roles: ['admin', 'trainer', 'reception_staff'] },
+    { id: 'payroll', label: payrollLabel, icon: <Wallet className="w-5 h-5" />, roles: ['admin', 'trainer', 'reception_staff'] },
     { id: 'reports', label: 'Reports', icon: <BarChart3 className="w-5 h-5" />, roles: ['admin'] },
     { id: 'client', label: 'My Portal', icon: <Shield className="w-5 h-5" />, roles: ['client', 'admin'] },
   ];

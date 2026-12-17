@@ -1,6 +1,7 @@
 import { User } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -19,8 +20,10 @@ import {
   AppSettings,
   Member,
   MemberStatus,
+  MembershipPlan,
   PaymentMethod,
   PaymentType,
+  PlanAudience,
   Product,
   ProductCategory,
   RoleInvite,
@@ -537,6 +540,64 @@ export async function recordPTSession(params: {
   }
 }
 
+export const DEFAULT_MEMBERSHIP_PLANS: Omit<MembershipPlan, 'updatedAt'>[] = [
+  { id: 'plan_student_1m', name: 'Student — 1 Month', audience: 'student', durationMonths: 1, price: 1200, isActive: true },
+  { id: 'plan_student_3m', name: 'Student — 3 Months', audience: 'student', durationMonths: 3, price: 2500, isActive: true },
+  { id: 'plan_student_6m', name: 'Student — 6 Months', audience: 'student', durationMonths: 6, price: 4000, isActive: true },
+  { id: 'plan_regular_6m', name: 'Members & Workers — 6 Months', audience: 'regular', durationMonths: 6, price: 5000, isActive: true },
+  { id: 'plan_regular_12m', name: 'Members & Workers — Annual (12 Months)', audience: 'regular', durationMonths: 12, price: 8000, isActive: true },
+];
+
+export async function ensureDefaultMembershipPlans() {
+  try {
+    const snap = await getDocs(query(collection(db, 'membershipPlans'), limit(1)));
+    if (!snap.empty) return;
+    const batch = writeBatch(db);
+    DEFAULT_MEMBERSHIP_PLANS.forEach((p) => {
+      batch.set(doc(db, 'membershipPlans', p.id), {
+        ...p,
+        updatedAt: serverTimestamp(),
+      });
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'membershipPlans');
+  }
+}
+
+export async function saveMembershipPlan(params: {
+  id?: string;
+  name: string;
+  audience: PlanAudience;
+  durationMonths: number;
+  price: number;
+  isActive: boolean;
+}) {
+  const id = params.id ?? makeId('plan');
+  const payload: MembershipPlan = {
+    id,
+    name: clampStr(params.name, 80),
+    audience: params.audience,
+    durationMonths: Math.max(1, Math.min(60, Math.round(Number(params.durationMonths)))),
+    price: Math.max(0, Number(params.price)),
+    isActive: params.isActive,
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, 'membershipPlans', id), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `membershipPlans/${id}`);
+  }
+}
+
+export async function deleteMembershipPlan(id: string) {
+  try {
+    await deleteDoc(doc(db, 'membershipPlans', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `membershipPlans/${id}`);
+  }
+}
+
 export async function createOrUpdatePayroll(params: {
   id?: string;
   staffUid: string;
@@ -545,26 +606,31 @@ export async function createOrUpdatePayroll(params: {
   staffRole: 'trainer' | 'reception_staff';
   monthKey: string;
   baseSalary: number;
+  bonus?: number;
   commissionBonus: number;
   deductions: number;
   status: 'pending' | 'paid';
   paidDate?: string;
+  notes?: string;
 }) {
   const id = params.id ?? makeId('pr');
   const baseSalary = Math.max(0, Number(params.baseSalary));
+  const bonus = Math.max(0, Number(params.bonus ?? 0));
   const commissionBonus = params.staffRole === 'trainer' ? Math.max(0, Number(params.commissionBonus)) : 0;
   const deductions = Math.max(0, Number(params.deductions));
-  const netPaid = Math.max(0, baseSalary + commissionBonus - deductions);
+  const netPaid = Math.max(0, baseSalary + bonus + commissionBonus - deductions);
 
   try {
     if (params.id) {
       await updateDoc(doc(db, 'payroll', id), {
         baseSalary,
+        bonus,
         commissionBonus,
         deductions,
         netPaid,
         status: params.status,
         ...(params.paidDate ? { paidDate: params.paidDate } : {}),
+        ...(params.notes?.trim() ? { notes: clampStr(params.notes, 200) } : {}),
         updatedAt: serverTimestamp(),
       });
     } else {
@@ -576,11 +642,13 @@ export async function createOrUpdatePayroll(params: {
         staffRole: params.staffRole,
         monthKey: clampStr(params.monthKey, 16),
         baseSalary,
+        bonus,
         commissionBonus,
         deductions,
         netPaid,
         status: params.status,
         ...(params.paidDate ? { paidDate: params.paidDate } : {}),
+        ...(params.notes?.trim() ? { notes: clampStr(params.notes, 200) } : {}),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -754,6 +822,14 @@ export async function seedDemoData(admin: UserProfile) {
     batch.set(doc(db, 'products', p.id), { ...p, updatedAt: serverTimestamp() });
   }
 
+  // 3b. Default Membership Plans
+  for (const plan of DEFAULT_MEMBERSHIP_PLANS) {
+    batch.set(doc(db, 'membershipPlans', plan.id), {
+      ...plan,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
   // 4. Demo Members + Payments (showing Trainer vs Reception attribution & Dues)
   const demoMembers: Array<{
     id: string;
@@ -767,11 +843,11 @@ export async function seedDemoData(admin: UserProfile) {
     actor: UserProfile;
     method: PaymentMethod;
   }> = [
-    { id: 'mem_rohan', fullName: 'Rohan Maharjan', phone: '9851123401', planName: 'Quarterly Strength', planMonths: 3, admissionDate: today, totalFee: 8500, paidAmount: 6000, actor: demoStaff[0], method: 'qr' },
-    { id: 'mem_anisha', fullName: 'Anisha Karki', phone: '9849223402', planName: 'Annual Transformation', planMonths: 12, admissionDate: today, totalFee: 24000, paidAmount: 24000, actor: demoStaff[2], method: 'bank' },
-    { id: 'mem_prakash', fullName: 'Prakash Adhikari', phone: '9803323403', planName: 'Monthly Standard', planMonths: 1, admissionDate: today, totalFee: 3000, paidAmount: 2000, actor: demoStaff[1], method: 'cash' },
-    { id: 'mem_kabita', fullName: 'Kabita Tamang', phone: '9818423404', planName: 'Half-Year Cardio + Lift', planMonths: 6, admissionDate: today, totalFee: 14500, paidAmount: 10000, actor: demoStaff[2], method: 'qr' },
-    { id: 'mem_sanjay', fullName: 'Sanjay Shrestha', phone: '9841523405', planName: 'Quarterly Strength', planMonths: 3, admissionDate: today, totalFee: 8500, paidAmount: 8500, actor: demoStaff[0], method: 'cash' },
+    { id: 'mem_rohan', fullName: 'Rohan Maharjan', phone: '9851123401', planName: 'Student — 3 Months', planMonths: 3, admissionDate: today, totalFee: 2500, paidAmount: 2000, actor: demoStaff[0], method: 'qr' },
+    { id: 'mem_anisha', fullName: 'Anisha Karki', phone: '9849223402', planName: 'Members & Workers — Annual (12 Months)', planMonths: 12, admissionDate: today, totalFee: 8000, paidAmount: 8000, actor: demoStaff[2], method: 'bank' },
+    { id: 'mem_prakash', fullName: 'Prakash Adhikari', phone: '9803323403', planName: 'Student — 1 Month', planMonths: 1, admissionDate: today, totalFee: 1200, paidAmount: 1200, actor: demoStaff[1], method: 'cash' },
+    { id: 'mem_kabita', fullName: 'Kabita Tamang', phone: '9818423404', planName: 'Members & Workers — 6 Months', planMonths: 6, admissionDate: today, totalFee: 5000, paidAmount: 3500, actor: demoStaff[2], method: 'qr' },
+    { id: 'mem_sanjay', fullName: 'Sanjay Shrestha', phone: '9841523405', planName: 'Student — 6 Months', planMonths: 6, admissionDate: today, totalFee: 4000, paidAmount: 4000, actor: demoStaff[0], method: 'cash' },
   ];
 
   demoMembers.forEach((m, idx) => {
@@ -848,8 +924,8 @@ export async function seedDemoData(admin: UserProfile) {
 
   // 6. Demo PT Sessions
   const demoPT = [
-    { id: 'pt_demo_1', memberId: 'mem_rohan', memberName: 'Rohan Maharjan', trainer: demoStaff[0], focusArea: 'Chest & Triceps Heavy', chargeAmount: 2500, trainerPayout: 1500, notes: 'Bench press progression 80kg × 6' },
-    { id: 'pt_demo_2', memberId: 'mem_kabita', memberName: 'Kabita Tamang', trainer: demoStaff[1], focusArea: 'Glutes & Legs Conditioning', chargeAmount: 2200, trainerPayout: 1300, notes: 'Hip thrust form & mobility drill' },
+    { id: 'pt_demo_1', memberId: 'mem_rohan', memberName: 'Rohan Maharjan', trainer: demoStaff[0], focusArea: 'Core & Chest Heavy', chargeAmount: 2500, trainerPayout: 1500, notes: 'Bench press + cable woodchoppers' },
+    { id: 'pt_demo_2', memberId: 'mem_kabita', memberName: 'Kabita Tamang', trainer: demoStaff[1], focusArea: 'Glutes & Core Conditioning', chargeAmount: 2200, trainerPayout: 1300, notes: 'Hip thrust + hanging leg raises' },
     { id: 'pt_demo_3', memberId: 'mem_sanjay', memberName: 'Sanjay Shrestha', trainer: demoStaff[0], focusArea: 'Back & Lats Hypertrophy', chargeAmount: 2500, trainerPayout: 1500, notes: 'Weighted pull-ups & deadlift' },
   ];
 
@@ -882,10 +958,12 @@ export async function seedDemoData(admin: UserProfile) {
     staffRole: 'trainer',
     monthKey,
     baseSalary: 18000,
-    commissionBonus: 2880,
+    bonus: 1000,
+    commissionBonus: 1860,
     deductions: 0,
-    netPaid: 20880,
+    netPaid: 20860,
     status: 'pending',
+    notes: 'Includes member enrollment & store commission',
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -897,11 +975,13 @@ export async function seedDemoData(admin: UserProfile) {
     staffRole: 'reception_staff',
     monthKey,
     baseSalary: 20000,
+    bonus: 1500,
     commissionBonus: 0,
     deductions: 0,
-    netPaid: 20000,
+    netPaid: 21500,
     status: 'paid',
     paidDate: today,
+    notes: 'Monthly salary + attendance bonus',
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });

@@ -215,7 +215,7 @@ service cloud.firestore {
 
     function isValidPayrollRecord(data, payrollId) {
       return data.keys().hasAll(['id', 'staffUid', 'staffName', 'staffRole', 'monthKey', 'baseSalary', 'commissionBonus', 'deductions', 'netPaid', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'staffUid', 'staffName', 'staffEmail', 'staffRole', 'monthKey', 'baseSalary', 'commissionBonus', 'deductions', 'netPaid', 'status', 'paidDate', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'staffUid', 'staffName', 'staffEmail', 'staffRole', 'monthKey', 'baseSalary', 'bonus', 'commissionBonus', 'deductions', 'netPaid', 'status', 'paidDate', 'notes', 'createdAt', 'updatedAt'])
         && isValidId(data.id) && data.id == payrollId
         && isValidId(data.staffUid)
         && data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 100
@@ -223,12 +223,26 @@ service cloud.firestore {
         && data.staffRole in ['trainer', 'reception_staff']
         && data.monthKey is string && data.monthKey.size() >= 4 && data.monthKey.size() <= 16
         && data.baseSalary is number && data.baseSalary >= 0 && data.baseSalary <= 10000000
+        && (!('bonus' in data) || (data.bonus is number && data.bonus >= 0 && data.bonus <= 10000000))
         && data.commissionBonus is number && data.commissionBonus >= 0 && data.commissionBonus <= 10000000
         && data.deductions is number && data.deductions >= 0 && data.deductions <= 10000000
         && data.netPaid is number && data.netPaid >= 0 && data.netPaid <= 10000000
         && data.status in ['pending', 'paid']
         && (!('paidDate' in data) || (data.paidDate is string && data.paidDate.size() <= 32))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 200))
         && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMembershipPlan(data, planId) {
+      return data.keys().hasAll(['id', 'name', 'audience', 'durationMonths', 'price', 'isActive', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'audience', 'durationMonths', 'price', 'isActive', 'updatedAt'])
+        && isValidId(data.id) && data.id == planId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.audience in ['student', 'regular']
+        && data.durationMonths is number && data.durationMonths >= 1 && data.durationMonths <= 60
+        && data.price is number && data.price >= 0 && data.price <= 10000000
+        && data.isActive is bool
         && data.updatedAt is timestamp;
     }
 
@@ -481,6 +495,15 @@ service cloud.firestore {
       allow create, update: if isValidId(settingId) && isAdmin() && isValidAppSettings(incoming())
         && incoming().updatedAt == request.time;
       allow delete: if isValidId(settingId) && isAdmin();
+    }
+
+    // 12. Membership Plans (Admin manages pricing & duration; all signed-in users can read)
+    match /membershipPlans/{planId} {
+      allow get: if isValidId(planId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create, update: if isValidId(planId) && isAdmin() && isValidMembershipPlan(incoming(), planId)
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(planId) && isAdmin();
     }
   }
 }

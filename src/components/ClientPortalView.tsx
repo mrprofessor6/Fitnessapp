@@ -11,6 +11,7 @@ import {
 } from '../types/gym';
 import { daysRemaining, formatGymDate, formatNPR } from '../utils/nepaliDate';
 import {
+  CORE_BODY_PARTS,
   MUSCLE_GROUPS,
   MuscleGroup,
   TRAINING_GUIDE_EXERCISES,
@@ -36,8 +37,8 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
   products,
   appSettings,
 }) => {
-  const [selectedTrack, setSelectedTrack] = useState<TrainingTrack>('Full Body Heavy');
-  const [selectedMuscle, setSelectedMuscle] = useState<MuscleGroup>('Chest');
+  const [selectedTrack, setSelectedTrack] = useState<TrainingTrack>('Core & Stability');
+  const [selectedMuscle, setSelectedMuscle] = useState<MuscleGroup>('Core');
   const [renewRequested, setRenewRequested] = useState(false);
 
   const myPT = useMemo(() => {
@@ -256,17 +257,17 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
         )}
       </div>
 
-      {/* Admin-Toggled Training Guide (Home, Cardio, Full Body Heavy · 10 Muscle Groups) */}
+      {/* Admin-Toggled Training Guide (Core & Stability, Full Body Heavy, Home, Cardio · 12 Muscle Groups) */}
       {appSettings.trainingGuideEnabled && (
         <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div>
               <h2 className="font-display text-base font-bold">Workout & Training Guide</h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Home, Cardio, and Full-Body Heavy routines across all 10 muscle groups.
+                Core & Stability, Full-Body Heavy, Home, and Cardio routines across all 12 muscle groups & core body parts.
               </p>
             </div>
-            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl shrink-0">
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl shrink-0">
               {TRAINING_TRACKS.map((track) => (
                 <button
                   key={track}
@@ -284,7 +285,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
             </div>
           </div>
 
-          {/* 10 Muscle Groups Selector */}
+          {/* 12 Muscle Groups Selector (including Core & Shoulders) */}
           <div className="flex flex-wrap gap-1.5">
             {MUSCLE_GROUPS.map((m) => (
               <button
@@ -302,6 +303,24 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
             ))}
           </div>
 
+          {(selectedMuscle === 'Core' || selectedTrack === 'Core & Stability') && (
+            <div className="rounded-xl bg-cyan-50/70 dark:bg-cyan-950/30 border border-cyan-200/80 dark:border-cyan-900/60 p-3.5">
+              <div className="text-[11px] font-semibold text-cyan-800 dark:text-cyan-300 mb-2">
+                Core Anatomy Covered
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+                {CORE_BODY_PARTS.map((part) => (
+                  <div
+                    key={part}
+                    className="text-[11px] font-medium text-slate-700 dark:text-slate-200 bg-white/80 dark:bg-slate-900/80 border border-cyan-100 dark:border-cyan-900/50 rounded-lg px-2.5 py-1.5"
+                  >
+                    {part}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {filteredExercises.map((ex) => (
               <div
@@ -315,6 +334,8 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
                   </span>
                 </div>
                 <div className="text-xs text-slate-500 dark:text-slate-400">
+                  <span className="font-semibold text-slate-700 dark:text-slate-200">{ex.targetPart}</span>
+                  {' · '}
                   {ex.muscle} · {ex.track} · Rest {ex.rest}
                 </div>
                 <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">

@@ -151,7 +151,7 @@
     },
     "PayrollRecord": {
       "title": "PayrollRecord",
-      "description": "Monthly staff salary and trainer commission payout ledger.",
+      "description": "Monthly staff salary, bonuses, and trainer commission payout ledger.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -161,15 +161,32 @@
         "staffRole": { "type": "string", "enum": ["trainer", "reception_staff"] },
         "monthKey": { "type": "string", "maxLength": 16 },
         "baseSalary": { "type": "number" },
+        "bonus": { "type": "number" },
         "commissionBonus": { "type": "number" },
         "deductions": { "type": "number" },
         "netPaid": { "type": "number" },
         "status": { "type": "string", "enum": ["pending", "paid"] },
         "paidDate": { "type": "string", "maxLength": 32 },
+        "notes": { "type": "string", "maxLength": 200 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "staffUid", "staffName", "staffRole", "monthKey", "baseSalary", "commissionBonus", "deductions", "netPaid", "status", "createdAt", "updatedAt"]
+    },
+    "MembershipPlan": {
+      "title": "MembershipPlan",
+      "description": "Admin-managed gym membership plan with audience category, duration in months, and NPR price.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "audience": { "type": "string", "enum": ["student", "regular"] },
+        "durationMonths": { "type": "number" },
+        "price": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "audience", "durationMonths", "price", "isActive", "updatedAt"]
     },
     "AdminNotification": {
       "title": "AdminNotification",
@@ -265,6 +282,10 @@
     "/appSettings/{settingId}": {
       "schema": { "$ref": "#/entities/AppSettings" },
       "description": "Admin-controlled feature toggles for V2 Cafe POS and Training Guide."
+    },
+    "/membershipPlans/{planId}": {
+      "schema": { "$ref": "#/entities/MembershipPlan" },
+      "description": "Admin-managed gym membership plans for Students and Members/Workers."
     }
   }
 }
