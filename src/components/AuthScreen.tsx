@@ -7,7 +7,9 @@ import {
   Crown,
   Dumbbell,
   ExternalLink,
+  Lock,
   LogOut,
+  Mail,
   Moon,
   Phone,
   ShieldCheck,
@@ -19,7 +21,9 @@ import {
   confirmPhoneOtpWithName,
   FIREBASE_PROJECT_ID,
   sendPhoneOtp,
+  signInWithEmail,
   signInWithGoogle,
+  signUpWithEmail,
 } from '../firebase';
 import { ThemeMode, UserProfile, UserRole } from '../types/gym';
 
@@ -30,7 +34,7 @@ export interface PortalDefinition {
   shortLabel: string;
   subtitle: string;
   highlights: string[];
-  allowPhoneOtp: boolean;
+  allowAltAuth: boolean;
 }
 
 export const ROLE_PORTALS: PortalDefinition[] = [
@@ -41,7 +45,7 @@ export const ROLE_PORTALS: PortalDefinition[] = [
     shortLabel: 'Gym Member',
     subtitle: 'Check remaining days, XP rank, Personal Training logs, and the Core & 12-muscle guide.',
     highlights: ['Membership countdown & dues', 'Personal training records', 'Core & 12-muscle workout guide'],
-    allowPhoneOtp: true,
+    allowAltAuth: true,
   },
   {
     role: 'trainer',
@@ -50,7 +54,7 @@ export const ROLE_PORTALS: PortalDefinition[] = [
     shortLabel: 'Trainer',
     subtitle: 'Enroll members, record PT charges & payouts, sell supplements/gear, and track commissions.',
     highlights: ['Admissions & supplement sales', 'PT charges & payout tracking', 'Commission & team ledger'],
-    allowPhoneOtp: true,
+    allowAltAuth: true,
   },
   {
     role: 'reception_staff',
@@ -59,7 +63,7 @@ export const ROLE_PORTALS: PortalDefinition[] = [
     shortLabel: 'Reception Staff',
     subtitle: 'Process daily admissions, due collections, store POS orders, and view your monthly payroll.',
     highlights: ['Front-desk admissions & dues', 'Supplements & gear billing', 'Monthly salary & bonus slips'],
-    allowPhoneOtp: true,
+    allowAltAuth: true,
   },
   {
     role: 'admin',
@@ -68,7 +72,7 @@ export const ROLE_PORTALS: PortalDefinition[] = [
     shortLabel: 'Owner / Admin',
     subtitle: 'Manage membership plans, payroll & bonuses, live alerts, team roles, and full reports.',
     highlights: ['Membership plans & pricing', 'Payroll, commissions & roles', 'Daily, monthly & annual reports'],
-    allowPhoneOtp: false,
+    allowAltAuth: false,
   },
 ];
 
@@ -104,7 +108,7 @@ function getPortalIcon(role: UserRole) {
 }
 
 interface AuthErrorState {
-  kind: 'unauthorized-domain' | 'phone-disabled' | 'generic';
+  kind: 'unauthorized-domain' | 'phone-disabled' | 'email-disabled' | 'generic';
   message: string;
 }
 
@@ -128,7 +132,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   onSelectPortal,
   portalMismatch,
 }) => {
-  const [authTab, setAuthTab] = useState<'google' | 'phone'>('google');
+  const [authTab, setAuthTab] = useState<'google' | 'email' | 'phone'>('google');
+  const [emailMode, setEmailMode] = useState<'signin' | 'register'>('register');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('+977');
   const [otp, setOtp] = useState('');
@@ -168,23 +175,31 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     setTimeout(() => setCopiedDomain(false), 1800);
   };
 
-  const classifyAuthError = (err: unknown): AuthErrorState => {
+  const classifyAuthError = (err: unknown, context: 'google' | 'email' | 'phone'): AuthErrorState => {
     const raw = err instanceof Error ? err.message : String(err);
     if (raw.includes('auth/unauthorized-domain')) {
       return {
         kind: 'unauthorized-domain',
-        message: `Domain "${currentHostname}" is not yet in Firebase Authentication Authorized Domains for project ${FIREBASE_PROJECT_ID}.`,
+        message: `Domain "${currentHostname}" is not yet in Firebase Authorized Domains for project ${FIREBASE_PROJECT_ID}.`,
       };
     }
     if (
-      raw.includes('auth/operation-not-allowed') ||
-      raw.includes('auth/billing-not-enabled') ||
-      raw.includes('BILLING_NOT_ENABLED')
+      context === 'phone' &&
+      (raw.includes('auth/operation-not-allowed') ||
+        raw.includes('auth/billing-not-enabled') ||
+        raw.includes('BILLING_NOT_ENABLED'))
     ) {
       return {
         kind: 'phone-disabled',
         message:
-          'Phone OTP is not yet enabled in Firebase Console (or requires test phone numbers / Blaze SMS billing).',
+          'Phone SMS Auth requires upgrading the Firebase project to the Blaze billing plan (even to save the toggle in Firebase Console). Use Google or Email & Password below on the free tier.',
+      };
+    }
+    if (context === 'email' && raw.includes('auth/operation-not-allowed')) {
+      return {
+        kind: 'email-disabled',
+        message:
+          'Email/Password sign-in is not enabled yet in Firebase Console (free on Spark tier, no credit card needed).',
       };
     }
     return {
@@ -199,7 +214,24 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     try {
       await signInWithGoogle();
     } catch (err) {
-      setAuthError(classifyAuthError(err));
+      setAuthError(classifyAuthError(err, 'google'));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleEmailAuth = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    setLoading(true);
+    try {
+      if (emailMode === 'register') {
+        await signUpWithEmail(email, password, fullName || email.split('@')[0]);
+      } else {
+        await signInWithEmail(email, password);
+      }
+    } catch (err) {
+      setAuthError(classifyAuthError(err, 'email'));
     } finally {
       setLoading(false);
     }
@@ -211,12 +243,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     setLoading(true);
     try {
       if (typeof window !== 'undefined' && fullName.trim()) {
-        window.sessionStorage.setItem('mf_pending_phone_name', fullName.trim().slice(0, 100));
+        window.sessionStorage.setItem('mf_pending_auth_name', fullName.trim().slice(0, 100));
       }
       const res = await sendPhoneOtp(phone.trim(), 'recaptcha-container');
       setConfirmation(res);
     } catch (err) {
-      setAuthError(classifyAuthError(err));
+      setAuthError(classifyAuthError(err, 'phone'));
     } finally {
       setLoading(false);
     }
@@ -228,12 +260,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     setAuthError(null);
     setLoading(true);
     try {
-      if (typeof window !== 'undefined' && fullName.trim()) {
-        window.sessionStorage.setItem('mf_pending_phone_name', fullName.trim().slice(0, 100));
-      }
       await confirmPhoneOtpWithName(confirmation, otp.trim(), fullName);
     } catch (err) {
-      setAuthError(classifyAuthError(err));
+      setAuthError(classifyAuthError(err, 'phone'));
     } finally {
       setLoading(false);
     }
@@ -264,7 +293,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
       <main className="flex-1 w-full max-w-6xl mx-auto px-6 py-6 flex items-center">
         <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
-          <div className="lg:col-span-6 relative rounded-3xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-900 min-h-[300px] lg:min-h-[560px]">
+          <div className="lg:col-span-6 relative rounded-3xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-900 min-h-[300px] lg:min-h-[580px]">
             <img
               src="/src/assets/images/manoj_fitness_hero_1797526317732.jpg"
               alt="Manoj Fitness training floor"
@@ -332,7 +361,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       <strong>
                         {ROLE_PORTALS.find((p) => p.role === portalMismatch.expectedRole)?.label}
                       </strong>
-                      .
+                      . If you just registered as a Trainer or Reception Staff, ask the Admin to switch your role in{' '}
+                      <strong>Team &amp; Pay → Registered Users &amp; Team Roles</strong>.
                     </p>
                   </div>
                 </div>
@@ -385,21 +415,35 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   </button>
                 </div>
 
-                {activePortal.allowPhoneOtp && (
-                  <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl mb-5">
+                {activePortal.allowAltAuth && (
+                  <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl mb-5">
                     <button
                       type="button"
                       onClick={() => {
                         setAuthTab('google');
                         setAuthError(null);
                       }}
-                      className={`flex-1 py-2.5 px-4 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                      className={`py-2 px-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
                         authTab === 'google'
                           ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
                           : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                       }`}
                     >
-                      Google Sign-In
+                      Google
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthTab('email');
+                        setAuthError(null);
+                      }}
+                      className={`py-2 px-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                        authTab === 'email'
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      Email / Pass
                     </button>
                     <button
                       type="button"
@@ -407,13 +451,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                         setAuthTab('phone');
                         setAuthError(null);
                       }}
-                      className={`flex-1 py-2.5 px-4 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                      className={`py-2 px-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
                         authTab === 'phone'
                           ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
                           : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                       }`}
                     >
-                      Phone Number (OTP)
+                      Phone OTP
                     </button>
                   </div>
                 )}
@@ -445,20 +489,17 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                             rel="noopener noreferrer"
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-700 text-white font-medium hover:bg-rose-800"
                           >
-                            <span>Open Firebase Settings</span>
+                            <span>Open Authorized Domains</span>
                             <ExternalLink className="w-3 h-3" />
                           </a>
                         </div>
                       </div>
                     )}
 
-                    {authError.kind === 'phone-disabled' && (
+                    {authError.kind === 'email-disabled' && (
                       <div className="space-y-2 pt-1 text-[11px] text-rose-700 dark:text-rose-300">
                         <div>
-                          1. Open Firebase Console → Authentication → Sign-in method → enable <strong>Phone</strong>.
-                        </div>
-                        <div>
-                          2. For free demo testing without SMS charges, expand <strong>Phone numbers for testing</strong> and add e.g. <code className="font-mono-num">+9779800000001</code> → <code className="font-mono-num">123456</code>.
+                          Open Firebase Console → Sign-in method → <strong>Email/Password</strong> → Enable → Save (free on Spark tier).
                         </div>
                         <a
                           href={`https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/authentication/providers`}
@@ -466,15 +507,44 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-700 text-white font-medium hover:bg-rose-800"
                         >
-                          <span>Enable Phone Provider</span>
+                          <span>Enable Email/Password</span>
                           <ExternalLink className="w-3 h-3" />
                         </a>
+                      </div>
+                    )}
+
+                    {authError.kind === 'phone-disabled' && (
+                      <div className="space-y-2 pt-1 text-[11px] text-rose-700 dark:text-rose-300">
+                        <div>
+                          Firebase returns &ldquo;Error updating Phone&rdquo; unless the project has a billing account (Blaze plan). You can use <strong>Email / Pass</strong> (free Spark tier) or <strong>Google</strong> right now for your demo.
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAuthTab('email');
+                              setAuthError(null);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-cyan-600 text-white font-medium hover:bg-cyan-700"
+                          >
+                            <span>Switch to Email / Pass</span>
+                          </button>
+                          <a
+                            href={`https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/authentication/providers`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-700 text-white font-medium hover:bg-rose-800"
+                          >
+                            <span>Firebase Providers</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        </div>
                       </div>
                     )}
                   </div>
                 )}
 
-                {authTab === 'google' || !activePortal.allowPhoneOtp ? (
+                {authTab === 'google' || !activePortal.allowAltAuth ? (
                   <div className="space-y-4">
                     <button
                       type="button"
@@ -497,10 +567,93 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     </div>
                     {activePortal.role !== 'client' && (
                       <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                        Staff and Trainers sign in with the Google account assigned by Admin in Team Roles (or register via Phone and get promoted by Admin).
+                        {activePortal.role === 'admin'
+                          ? 'Owner signs in with Google (dollareyprofessor6@gmail.com) after adding your live Vercel domain to Firebase Authorized Domains.'
+                          : 'Staff and Trainers sign in with their assigned Google account, or create an Email/Password account and get assigned a role by Admin in Team & Pay.'}
                       </p>
                     )}
                   </div>
+                ) : authTab === 'email' ? (
+                  <form onSubmit={handleEmailAuth} className="space-y-3.5">
+                    <div className="flex items-center justify-between text-xs mb-1">
+                      <span className="font-semibold text-slate-700 dark:text-slate-300">
+                        {emailMode === 'register' ? 'Create Account' : 'Sign In with Email'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEmailMode((m) => (m === 'register' ? 'signin' : 'register'));
+                          setAuthError(null);
+                        }}
+                        className="text-cyan-600 dark:text-cyan-400 font-semibold hover:underline"
+                      >
+                        {emailMode === 'register' ? 'Already have an account? Sign In' : 'New user? Register'}
+                      </button>
+                    </div>
+
+                    {emailMode === 'register' && (
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                          Full Name
+                        </label>
+                        <input
+                          type="text"
+                          value={fullName}
+                          onChange={(e) => setFullName(e.target.value)}
+                          placeholder="e.g. Aarav Shrestha"
+                          required
+                          className="w-full h-11 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                        />
+                      </div>
+                    )}
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                        Email Address
+                      </label>
+                      <div className="relative">
+                        <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="email"
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          placeholder="member@manojfitness.com"
+                          required
+                          className="w-full h-11 pl-10 pr-4 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                        Password (min 6 characters)
+                      </label>
+                      <div className="relative">
+                        <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="password"
+                          minLength={6}
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="••••••"
+                          required
+                          className="w-full h-11 pl-10 pr-4 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={loading}
+                      className="w-full h-12 px-5 rounded-xl bg-cyan-600 hover:bg-cyan-700 disabled:opacity-60 text-white text-sm font-semibold transition-colors"
+                    >
+                      {loading
+                        ? 'Please wait...'
+                        : emailMode === 'register'
+                        ? 'Register & Enter'
+                        : 'Sign In'}
+                    </button>
+                  </form>
                 ) : !confirmation ? (
                   <form onSubmit={handleSendOtp} className="space-y-3.5">
                     <div>

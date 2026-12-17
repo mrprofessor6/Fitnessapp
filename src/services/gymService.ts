@@ -110,15 +110,20 @@ export async function ensureUserProfile(firebaseUser: User): Promise<UserProfile
 
     const email = (firebaseUser.email ?? '').toLowerCase();
     const isOwner = email === 'dollareyprofessor6@gmail.com';
-    const pendingPhoneName =
-      typeof window !== 'undefined' ? window.sessionStorage.getItem('mf_pending_phone_name') ?? '' : '';
-    if (pendingPhoneName && typeof window !== 'undefined') {
+    const pendingName =
+      typeof window !== 'undefined'
+        ? window.sessionStorage.getItem('mf_pending_auth_name') ||
+          window.sessionStorage.getItem('mf_pending_phone_name') ||
+          ''
+        : '';
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.removeItem('mf_pending_auth_name');
       window.sessionStorage.removeItem('mf_pending_phone_name');
     }
     const displayName =
       clampStr(
         firebaseUser.displayName ||
-          pendingPhoneName ||
+          pendingName ||
           email.split('@')[0] ||
           firebaseUser.phoneNumber ||
           'Manoj Member',
@@ -726,6 +731,8 @@ export async function updateUserRoleAndComp(params: {
       isActive: params.user.isActive,
       updatedAt: serverTimestamp(),
     });
+  } else {
+    batch.delete(doc(db, 'staffDirectory', params.user.uid));
   }
   try {
     await batch.commit();

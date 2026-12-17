@@ -1,9 +1,11 @@
 import { initializeApp } from 'firebase/app';
 import {
   ConfirmationResult,
+  createUserWithEmailAndPassword,
   getAuth,
   GoogleAuthProvider,
   RecaptchaVerifier,
+  signInWithEmailAndPassword,
   signInWithPhoneNumber,
   signInWithPopup,
   signOut,
@@ -90,6 +92,21 @@ export async function signInWithGoogle() {
   return signInWithPopup(auth, googleProvider);
 }
 
+export async function signUpWithEmail(email: string, password: string, fullName: string) {
+  if (typeof window !== 'undefined' && fullName.trim()) {
+    window.sessionStorage.setItem('mf_pending_auth_name', fullName.trim().slice(0, 100));
+  }
+  const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+  if (fullName.trim() && cred.user) {
+    await updateProfile(cred.user, { displayName: fullName.trim().slice(0, 100) });
+  }
+  return cred;
+}
+
+export async function signInWithEmail(email: string, password: string) {
+  return signInWithEmailAndPassword(auth, email.trim(), password);
+}
+
 export function clearRecaptcha() {
   if (activeRecaptchaVerifier) {
     try {
@@ -122,8 +139,11 @@ export async function confirmPhoneOtpWithName(
   code: string,
   fullName?: string
 ) {
-  const cred = await confirmation.confirm(code);
   const trimmed = fullName?.trim();
+  if (typeof window !== 'undefined' && trimmed) {
+    window.sessionStorage.setItem('mf_pending_auth_name', trimmed.slice(0, 100));
+  }
+  const cred = await confirmation.confirm(code);
   if (trimmed && cred.user && !cred.user.displayName) {
     await updateProfile(cred.user, { displayName: trimmed.slice(0, 100) });
   }

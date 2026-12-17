@@ -30,8 +30,14 @@ service cloud.firestore {
         && request.auth.token.phone_number.size() >= 6;
     }
 
+    function isSignedInPassword() {
+      return isSignedIn()
+        && ('firebase' in request.auth.token)
+        && request.auth.token.firebase.sign_in_provider == 'password';
+    }
+
     function isVerified() {
-      return isVerifiedEmail() || isVerifiedPhone();
+      return isVerifiedEmail() || isVerifiedPhone() || isSignedInPassword();
     }
 
     function incoming() {
@@ -56,6 +62,14 @@ service cloud.firestore {
 
     function userRole() {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function userDocExistsAfter() {
+      return existsAfter(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userRoleAfter() {
+      return getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
     }
 
     function isAdmin() {
@@ -331,7 +345,12 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin()
-          || (request.auth.uid == uid && isStaffOrTrainer() && incoming().role == userRole())
+          || (
+            request.auth.uid == uid
+            && userDocExistsAfter()
+            && userRoleAfter() in ['admin', 'trainer', 'reception_staff']
+            && incoming().role == userRoleAfter()
+          )
         );
       allow delete: if isValidId(uid) && isAdmin();
     }

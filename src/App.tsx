@@ -71,6 +71,7 @@ function ManojFitnessApp() {
   const [authReady, setAuthReady] = useState(false);
   const [fbUser, setFbUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [profileError, setProfileError] = useState<string | null>(null);
   const [previewRole, setPreviewRole] = useState<UserRole | null>(null);
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
   const [seeding, setSeeding] = useState(false);
@@ -108,6 +109,7 @@ function ManojFitnessApp() {
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
       setFbUser(user);
+      setProfileError(null);
       if (user) {
         try {
           const prof = await ensureUserProfile(user);
@@ -122,6 +124,11 @@ function ManojFitnessApp() {
           }
         } catch (err) {
           console.error('Failed loading profile:', err);
+          setProfileError(
+            err instanceof Error
+              ? err.message
+              : 'Unable to load your Manoj Fitness account profile.'
+          );
         }
       } else {
         setProfile(null);
@@ -155,6 +162,19 @@ function ManojFitnessApp() {
     if (!authReady || !uid || !role) return;
 
     const unsubs: Array<() => void> = [];
+
+    // 0. Live profile listener so role promotions reflect immediately
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'users', uid),
+        (snap) => {
+          if (snap.exists()) {
+            setProfile(snap.data() as UserProfile);
+          }
+        },
+        (err) => handleFirestoreError(err, OperationType.GET, `users/${uid}`)
+      )
+    );
 
     // 1. App Settings
     unsubs.push(
@@ -300,6 +320,37 @@ function ManojFitnessApp() {
       setSeeding(false);
     }
   };
+
+  if (fbUser && profileError) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6">
+        <div className="max-w-md w-full rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+          <h1 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+            Account Setup Interrupted
+          </h1>
+          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed break-words">
+            {profileError}
+          </p>
+          <div className="flex gap-2.5">
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="flex-1 h-10 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-semibold"
+            >
+              Retry
+            </button>
+            <button
+              type="button"
+              onClick={signOutUser}
+              className="h-10 px-4 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold"
+            >
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (!authReady || (fbUser && !profile)) {
     return (
