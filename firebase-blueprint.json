@@ -1,0 +1,270 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user account, RBAC role, payroll defaults, and client XP progression.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "role": { "type": "string", "enum": ["admin", "trainer", "reception_staff", "client"] },
+        "baseSalary": { "type": "number" },
+        "commissionRatePct": { "type": "number" },
+        "xpPoints": { "type": "number" },
+        "rankTier": { "type": "string", "maxLength": 40 },
+        "streakDays": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "xpPoints", "isActive", "createdAt", "updatedAt"]
+    },
+    "StaffDirectoryEntry": {
+      "title": "StaffDirectoryEntry",
+      "description": "Non-PII staff and trainer reference entry for UI dropdowns and attribution.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["admin", "trainer", "reception_staff"] },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "isActive", "updatedAt"]
+    },
+    "Member": {
+      "title": "Member",
+      "description": "Gym customer CRM record with admission date, expiry, due balance, and staff/trainer enrollment attribution.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "phone": { "type": "string", "minLength": 5, "maxLength": 30 },
+        "email": { "type": "string", "maxLength": 160 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "planName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "planMonths": { "type": "number" },
+        "admissionDate": { "type": "string", "maxLength": 32 },
+        "expiryDate": { "type": "string", "maxLength": 32 },
+        "totalFee": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "dueAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "expiring", "expired"] },
+        "enrolledByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "enrolledByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "enrolledByEmail": { "type": "string", "maxLength": 160 },
+        "enrolledByRole": { "type": "string", "enum": ["admin", "trainer", "reception_staff"] },
+        "commissionEligible": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fullName", "phone", "planName", "planMonths", "admissionDate", "expiryDate", "totalFee", "paidAmount", "dueAmount", "status", "enrolledByUid", "enrolledByName", "enrolledByRole", "commissionEligible", "createdAt", "updatedAt"]
+    },
+    "PaymentRecord": {
+      "title": "PaymentRecord",
+      "description": "Immutable financial transaction for admissions, due clearance, and renewals.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "memberUserId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["admission", "due_clearance", "renewal"] },
+        "amount": { "type": "number" },
+        "method": { "type": "string", "enum": ["cash", "qr", "bank"] },
+        "date": { "type": "string", "maxLength": 32 },
+        "recordedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recordedByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "recordedByEmail": { "type": "string", "maxLength": 160 },
+        "recordedByRole": { "type": "string", "enum": ["admin", "trainer", "reception_staff"] },
+        "commissionEligible": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "memberId", "memberName", "type", "amount", "method", "date", "recordedByUid", "recordedByName", "recordedByRole", "commissionEligible", "createdAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Store inventory item for supplements (Protein, Creatine), gear (Belts, Gloves), or V2 Cafe items.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "category": { "type": "string", "enum": ["supplement", "gear", "cafe"] },
+        "sku": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "unitPrice": { "type": "number" },
+        "costPrice": { "type": "number" },
+        "stockQty": { "type": "number" },
+        "lowStockThreshold": { "type": "number" },
+        "imageKey": { "type": "string", "maxLength": 60 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "category", "sku", "unitPrice", "costPrice", "stockQty", "lowStockThreshold", "updatedAt"]
+    },
+    "SaleRecord": {
+      "title": "SaleRecord",
+      "description": "Supplements, gear, or cafe sale transaction with staff/trainer attribution.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "category": { "type": "string", "enum": ["supplement", "gear", "cafe"] },
+        "quantity": { "type": "number" },
+        "unitPrice": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "customerName": { "type": "string", "maxLength": 100 },
+        "date": { "type": "string", "maxLength": 32 },
+        "recordedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recordedByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "recordedByEmail": { "type": "string", "maxLength": 160 },
+        "recordedByRole": { "type": "string", "enum": ["admin", "trainer", "reception_staff"] },
+        "commissionEligible": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "productId", "itemName", "category", "quantity", "unitPrice", "totalAmount", "date", "recordedByUid", "recordedByName", "recordedByRole", "commissionEligible", "createdAt"]
+    },
+    "PTSession": {
+      "title": "PTSession",
+      "description": "Personal training charge, trainer expense payout, and margin log with date tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "memberUserId": { "type": "string", "maxLength": 128 },
+        "trainerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trainerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "trainerEmail": { "type": "string", "maxLength": 160 },
+        "sessionDate": { "type": "string", "maxLength": 32 },
+        "focusArea": { "type": "string", "maxLength": 80 },
+        "chargeAmount": { "type": "number" },
+        "trainerPayout": { "type": "number" },
+        "netMargin": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "recordedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recordedByRole": { "type": "string", "enum": ["admin", "trainer", "reception_staff"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "memberId", "memberName", "trainerUid", "trainerName", "sessionDate", "chargeAmount", "trainerPayout", "netMargin", "recordedByUid", "recordedByRole", "createdAt"]
+    },
+    "PayrollRecord": {
+      "title": "PayrollRecord",
+      "description": "Monthly staff salary and trainer commission payout ledger.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staffUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staffName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "staffEmail": { "type": "string", "maxLength": 160 },
+        "staffRole": { "type": "string", "enum": ["trainer", "reception_staff"] },
+        "monthKey": { "type": "string", "maxLength": 16 },
+        "baseSalary": { "type": "number" },
+        "commissionBonus": { "type": "number" },
+        "deductions": { "type": "number" },
+        "netPaid": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "paid"] },
+        "paidDate": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "staffUid", "staffName", "staffRole", "monthKey", "baseSalary", "commissionBonus", "deductions", "netPaid", "status", "createdAt", "updatedAt"]
+    },
+    "AdminNotification": {
+      "title": "AdminNotification",
+      "description": "Real-time notification feed for Admin on admissions, dues, sales, PT charges, and low stock.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["admission", "payment", "sale", "pt", "low_stock", "renewal_request"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "amount": { "type": "number" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "actorRole": { "type": "string", "enum": ["admin", "trainer", "reception_staff", "client"] },
+        "isRead": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "type", "title", "message", "amount", "actorUid", "actorName", "actorRole", "isRead", "createdAt"]
+    },
+    "AppSettings": {
+      "title": "AppSettings",
+      "description": "Global Manoj Fitness configuration and Admin toggles for V2 features.",
+      "type": "object",
+      "properties": {
+        "gymName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "cafeEnabled": { "type": "boolean" },
+        "trainingGuideEnabled": { "type": "boolean" },
+        "defaultTrainerCommissionPct": { "type": "number" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["gymName", "cafeEnabled", "trainingGuideEnabled", "defaultTrainerCommissionPct", "updatedBy", "updatedAt"]
+    },
+    "RoleInvite": {
+      "title": "RoleInvite",
+      "description": "Admin-created email invitation assigning Trainer or Reception Staff role and compensation defaults.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["trainer", "reception_staff", "admin"] },
+        "baseSalary": { "type": "number" },
+        "commissionRatePct": { "type": "number" },
+        "claimed": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "email", "displayName", "role", "baseSalary", "commissionRatePct", "claimed", "createdBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User authentication profiles, role definitions, payroll rates, and client XP."
+    },
+    "/staffDirectory/{uid}": {
+      "schema": { "$ref": "#/entities/StaffDirectoryEntry" },
+      "description": "Publicly safe non-PII roster of active trainers and staff for dropdown selectors."
+    },
+    "/roleInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/RoleInvite" },
+      "description": "Admin-verified invitations for Trainers and Reception Staff."
+    },
+    "/members/{memberId}": {
+      "schema": { "$ref": "#/entities/Member" },
+      "description": "Gym customer CRM, admission dates, dues, and staff/trainer enrollment attribution."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentRecord" },
+      "description": "Immutable payment ledger for admissions, due settlements, and renewals."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Supplements, gym gear, and V2 cafe inventory items."
+    },
+    "/sales/{saleId}": {
+      "schema": { "$ref": "#/entities/SaleRecord" },
+      "description": "Store sales history attributed to Trainers or Reception Staff."
+    },
+    "/ptSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/PTSession" },
+      "description": "Personal training session charges, trainer payouts, and date logs."
+    },
+    "/payroll/{payrollId}": {
+      "schema": { "$ref": "#/entities/PayrollRecord" },
+      "description": "Monthly staff salary and trainer commission payout records."
+    },
+    "/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/AdminNotification" },
+      "description": "Real-time event notifications stream for Admin oversight."
+    },
+    "/appSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/AppSettings" },
+      "description": "Admin-controlled feature toggles for V2 Cafe POS and Training Guide."
+    }
+  }
+}
