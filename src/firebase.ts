@@ -1,12 +1,13 @@
 import { initializeApp } from 'firebase/app';
 import {
+  ConfirmationResult,
   getAuth,
   GoogleAuthProvider,
   RecaptchaVerifier,
   signInWithPhoneNumber,
   signInWithPopup,
   signOut,
-  ConfirmationResult,
+  updateProfile,
 } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
@@ -15,6 +16,11 @@ const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
+
+let activeRecaptchaVerifier: RecaptchaVerifier | null = null;
 
 export enum OperationType {
   CREATE = 'create',
@@ -84,14 +90,44 @@ export async function signInWithGoogle() {
   return signInWithPopup(auth, googleProvider);
 }
 
+export function clearRecaptcha() {
+  if (activeRecaptchaVerifier) {
+    try {
+      activeRecaptchaVerifier.clear();
+    } catch {
+      // ignore already cleared verifier
+    }
+    activeRecaptchaVerifier = null;
+  }
+}
+
 export async function sendPhoneOtp(
   phoneNumber: string,
   recaptchaContainerId: string
 ): Promise<ConfirmationResult> {
-  const verifier = new RecaptchaVerifier(auth, recaptchaContainerId, {
+  clearRecaptcha();
+  activeRecaptchaVerifier = new RecaptchaVerifier(auth, recaptchaContainerId, {
     size: 'invisible',
   });
-  return signInWithPhoneNumber(auth, phoneNumber, verifier);
+  try {
+    return await signInWithPhoneNumber(auth, phoneNumber, activeRecaptchaVerifier);
+  } catch (err) {
+    clearRecaptcha();
+    throw err;
+  }
+}
+
+export async function confirmPhoneOtpWithName(
+  confirmation: ConfirmationResult,
+  code: string,
+  fullName?: string
+) {
+  const cred = await confirmation.confirm(code);
+  const trimmed = fullName?.trim();
+  if (trimmed && cred.user && !cred.user.displayName) {
+    await updateProfile(cred.user, { displayName: trimmed.slice(0, 100) });
+  }
+  return cred;
 }
 
 export async function signOutUser() {

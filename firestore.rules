@@ -17,8 +17,21 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isVerified() {
+    function isVerifiedEmail() {
       return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isVerifiedPhone() {
+      return isSignedIn()
+        && ('firebase' in request.auth.token)
+        && request.auth.token.firebase.sign_in_provider == 'phone'
+        && ('phone_number' in request.auth.token)
+        && request.auth.token.phone_number is string
+        && request.auth.token.phone_number.size() >= 6;
+    }
+
+    function isVerified() {
+      return isVerifiedEmail() || isVerifiedPhone();
     }
 
     function incoming() {
@@ -34,7 +47,7 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdmin() {
-      return isVerified() && request.auth.token.email == 'dollareyprofessor6@gmail.com';
+      return isVerifiedEmail() && request.auth.token.email == 'dollareyprofessor6@gmail.com';
     }
 
     function userDocExists() {
@@ -285,7 +298,8 @@ service cloud.firestore {
           isAdmin()
           || (request.auth.uid == uid && isBootstrappedAdmin() && incoming().role == 'admin')
           || (
-            request.auth.uid == uid
+            isVerifiedEmail()
+            && request.auth.uid == uid
             && 'inviteId' in incoming()
             && exists(/databases/$(database)/documents/roleInvites/$(incoming().inviteId))
             && get(/databases/$(database)/documents/roleInvites/$(incoming().inviteId)).data.email == request.auth.token.email
@@ -322,13 +336,13 @@ service cloud.firestore {
       allow delete: if isValidId(uid) && isAdmin();
     }
 
-    // 3. Role Invites (Admin creates; invited verified user can read & mark claimed)
+    // 3. Role Invites (Admin creates; invited verified email user can read & mark claimed)
     match /roleInvites/{inviteId} {
-      allow get: if isValidId(inviteId) && (isAdmin() || (isVerified() && existing().email == request.auth.token.email));
-      allow list: if isAdmin() || (isVerified() && resource.data.email == request.auth.token.email);
+      allow get: if isValidId(inviteId) && (isAdmin() || (isVerifiedEmail() && existing().email == request.auth.token.email));
+      allow list: if isAdmin() || (isVerifiedEmail() && resource.data.email == request.auth.token.email);
       allow create: if isValidId(inviteId) && isAdmin() && isValidRoleInvite(incoming(), inviteId)
         && incoming().createdAt == request.time;
-      allow update: if isValidId(inviteId) && isVerified() && isValidRoleInvite(incoming(), inviteId)
+      allow update: if isValidId(inviteId) && isVerifiedEmail() && isValidRoleInvite(incoming(), inviteId)
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
         && (

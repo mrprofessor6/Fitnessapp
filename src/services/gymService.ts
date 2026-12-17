@@ -110,7 +110,20 @@ export async function ensureUserProfile(firebaseUser: User): Promise<UserProfile
 
     const email = (firebaseUser.email ?? '').toLowerCase();
     const isOwner = email === 'dollareyprofessor6@gmail.com';
-    const displayName = clampStr(firebaseUser.displayName || email.split('@')[0] || 'Manoj Member', 100);
+    const pendingPhoneName =
+      typeof window !== 'undefined' ? window.sessionStorage.getItem('mf_pending_phone_name') ?? '' : '';
+    if (pendingPhoneName && typeof window !== 'undefined') {
+      window.sessionStorage.removeItem('mf_pending_phone_name');
+    }
+    const displayName =
+      clampStr(
+        firebaseUser.displayName ||
+          pendingPhoneName ||
+          email.split('@')[0] ||
+          firebaseUser.phoneNumber ||
+          'Manoj Member',
+        100
+      ) || 'Manoj Member';
 
     let role: UserRole = isOwner ? 'admin' : 'client';
     let baseSalary = 0;

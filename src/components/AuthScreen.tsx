@@ -6,6 +6,7 @@ import {
   Copy,
   Crown,
   Dumbbell,
+  ExternalLink,
   LogOut,
   Moon,
   Phone,
@@ -14,7 +15,12 @@ import {
   UserCheck,
   Users,
 } from 'lucide-react';
-import { sendPhoneOtp, signInWithGoogle } from '../firebase';
+import {
+  confirmPhoneOtpWithName,
+  FIREBASE_PROJECT_ID,
+  sendPhoneOtp,
+  signInWithGoogle,
+} from '../firebase';
 import { ThemeMode, UserProfile, UserRole } from '../types/gym';
 
 export interface PortalDefinition {
@@ -44,7 +50,7 @@ export const ROLE_PORTALS: PortalDefinition[] = [
     shortLabel: 'Trainer',
     subtitle: 'Enroll members, record PT charges & payouts, sell supplements/gear, and track commissions.',
     highlights: ['Admissions & supplement sales', 'PT charges & payout tracking', 'Commission & team ledger'],
-    allowPhoneOtp: false,
+    allowPhoneOtp: true,
   },
   {
     role: 'reception_staff',
@@ -53,7 +59,7 @@ export const ROLE_PORTALS: PortalDefinition[] = [
     shortLabel: 'Reception Staff',
     subtitle: 'Process daily admissions, due collections, store POS orders, and view your monthly payroll.',
     highlights: ['Front-desk admissions & dues', 'Supplements & gear billing', 'Monthly salary & bonus slips'],
-    allowPhoneOtp: false,
+    allowPhoneOtp: true,
   },
   {
     role: 'admin',
@@ -97,6 +103,11 @@ function getPortalIcon(role: UserRole) {
   return <Users className="w-4 h-4" />;
 }
 
+interface AuthErrorState {
+  kind: 'unauthorized-domain' | 'phone-disabled' | 'generic';
+  message: string;
+}
+
 interface AuthScreenProps {
   theme: ThemeMode;
   onToggleTheme: () => void;
@@ -118,12 +129,17 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   portalMismatch,
 }) => {
   const [authTab, setAuthTab] = useState<'google' | 'phone'>('google');
+  const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('+977');
   const [otp, setOtp] = useState('');
   const [confirmation, setConfirmation] = useState<ConfirmationResult | null>(null);
   const [loading, setLoading] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<AuthErrorState | null>(null);
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
+  const [copiedDomain, setCopiedDomain] = useState(false);
+
+  const currentHostname =
+    typeof window !== 'undefined' ? window.location.hostname : 'manojfitness.vercel.app';
 
   const activePortal =
     ROLE_PORTALS.find((p) => p.role === selectedPortal) ?? ROLE_PORTALS[0];
@@ -131,8 +147,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const handlePortalChange = (role: UserRole) => {
     onSelectPortal(role);
     syncPortalInUrl(role);
-    setErrorMsg(null);
-    if (role !== 'client') {
+    setAuthError(null);
+    if (role === 'admin') {
       setAuthTab('google');
     }
   };
@@ -145,13 +161,45 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     setTimeout(() => setCopiedSlug(null), 1800);
   };
 
+  const handleCopyDomain = async () => {
+    if (typeof window === 'undefined' || !navigator.clipboard) return;
+    await navigator.clipboard.writeText(currentHostname);
+    setCopiedDomain(true);
+    setTimeout(() => setCopiedDomain(false), 1800);
+  };
+
+  const classifyAuthError = (err: unknown): AuthErrorState => {
+    const raw = err instanceof Error ? err.message : String(err);
+    if (raw.includes('auth/unauthorized-domain')) {
+      return {
+        kind: 'unauthorized-domain',
+        message: `Domain "${currentHostname}" is not yet in Firebase Authentication Authorized Domains for project ${FIREBASE_PROJECT_ID}.`,
+      };
+    }
+    if (
+      raw.includes('auth/operation-not-allowed') ||
+      raw.includes('auth/billing-not-enabled') ||
+      raw.includes('BILLING_NOT_ENABLED')
+    ) {
+      return {
+        kind: 'phone-disabled',
+        message:
+          'Phone OTP is not yet enabled in Firebase Console (or requires test phone numbers / Blaze SMS billing).',
+      };
+    }
+    return {
+      kind: 'generic',
+      message: raw,
+    };
+  };
+
   const handleGoogleLogin = async () => {
-    setErrorMsg(null);
+    setAuthError(null);
     setLoading(true);
     try {
       await signInWithGoogle();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Google sign-in failed.');
+      setAuthError(classifyAuthError(err));
     } finally {
       setLoading(false);
     }
@@ -159,20 +207,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   const handleSendOtp = async (e: React.FormEvent) => {
     e.preventDefault();
-    setErrorMsg(null);
+    setAuthError(null);
     setLoading(true);
     try {
+      if (typeof window !== 'undefined' && fullName.trim()) {
+        window.sessionStorage.setItem('mf_pending_phone_name', fullName.trim().slice(0, 100));
+      }
       const res = await sendPhoneOtp(phone.trim(), 'recaptcha-container');
       setConfirmation(res);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to send OTP.';
-      if (msg.includes('operation-not-allowed') || msg.includes('auth/')) {
-        setErrorMsg(
-          'Phone OTP requires enabling the Phone provider in Firebase Console Authentication > Sign-in method. Please use Google Sign-In for immediate access.'
-        );
-      } else {
-        setErrorMsg(msg);
-      }
+      setAuthError(classifyAuthError(err));
     } finally {
       setLoading(false);
     }
@@ -181,12 +225,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!confirmation) return;
-    setErrorMsg(null);
+    setAuthError(null);
     setLoading(true);
     try {
-      await confirmation.confirm(otp.trim());
+      if (typeof window !== 'undefined' && fullName.trim()) {
+        window.sessionStorage.setItem('mf_pending_phone_name', fullName.trim().slice(0, 100));
+      }
+      await confirmPhoneOtpWithName(confirmation, otp.trim(), fullName);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Invalid verification code.');
+      setAuthError(classifyAuthError(err));
     } finally {
       setLoading(false);
     }
@@ -344,7 +391,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       type="button"
                       onClick={() => {
                         setAuthTab('google');
-                        setErrorMsg(null);
+                        setAuthError(null);
                       }}
                       className={`flex-1 py-2.5 px-4 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
                         authTab === 'google'
@@ -358,7 +405,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       type="button"
                       onClick={() => {
                         setAuthTab('phone');
-                        setErrorMsg(null);
+                        setAuthError(null);
                       }}
                       className={`flex-1 py-2.5 px-4 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
                         authTab === 'phone'
@@ -371,9 +418,59 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   </div>
                 )}
 
-                {errorMsg && (
-                  <div className="mb-5 p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300 leading-relaxed">
-                    {errorMsg}
+                {authError && (
+                  <div className="mb-5 p-4 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs text-rose-800 dark:text-rose-200 space-y-2.5 leading-relaxed">
+                    <div className="font-semibold">{authError.message}</div>
+
+                    {authError.kind === 'unauthorized-domain' && (
+                      <div className="space-y-2 pt-1 text-[11px] text-rose-700 dark:text-rose-300">
+                        <div>
+                          1. Open Firebase Console → Authentication → Settings → <strong>Authorized domains</strong> and add:
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <code className="px-2 py-1 rounded bg-white/80 dark:bg-slate-900/80 border border-rose-200 dark:border-rose-800 font-mono-num">
+                            {currentHostname}
+                          </code>
+                          <button
+                            type="button"
+                            onClick={handleCopyDomain}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-800 font-medium hover:bg-rose-100 dark:hover:bg-rose-900/40"
+                          >
+                            {copiedDomain ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                            <span>{copiedDomain ? 'Copied' : 'Copy Domain'}</span>
+                          </button>
+                          <a
+                            href={`https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/authentication/settings`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-700 text-white font-medium hover:bg-rose-800"
+                          >
+                            <span>Open Firebase Settings</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        </div>
+                      </div>
+                    )}
+
+                    {authError.kind === 'phone-disabled' && (
+                      <div className="space-y-2 pt-1 text-[11px] text-rose-700 dark:text-rose-300">
+                        <div>
+                          1. Open Firebase Console → Authentication → Sign-in method → enable <strong>Phone</strong>.
+                        </div>
+                        <div>
+                          2. For free demo testing without SMS charges, expand <strong>Phone numbers for testing</strong> and add e.g. <code className="font-mono-num">+9779800000001</code> → <code className="font-mono-num">123456</code>.
+                        </div>
+                        <a
+                          href={`https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/authentication/providers`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-700 text-white font-medium hover:bg-rose-800"
+                        >
+                          <span>Enable Phone Provider</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -400,12 +497,24 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     </div>
                     {activePortal.role !== 'client' && (
                       <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                        Staff and Trainers must sign in with the Google account assigned by Admin in Team Roles so every admission, sale, and PT log stays attributed.
+                        Staff and Trainers sign in with the Google account assigned by Admin in Team Roles (or register via Phone and get promoted by Admin).
                       </p>
                     )}
                   </div>
                 ) : !confirmation ? (
-                  <form onSubmit={handleSendOtp} className="space-y-4">
+                  <form onSubmit={handleSendOtp} className="space-y-3.5">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        Full Name (for new registration)
+                      </label>
+                      <input
+                        type="text"
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
+                        placeholder="e.g. Sita Gurung"
+                        className="w-full h-11 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                      />
+                    </div>
                     <div>
                       <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                         Mobile Number (with country code)
@@ -435,7 +544,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   <form onSubmit={handleVerifyOtp} className="space-y-4">
                     <div>
                       <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                        Enter 6-Digit Code
+                        Enter 6-Digit Code sent to {phone}
                       </label>
                       <input
                         type="text"
@@ -446,13 +555,26 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                         className="w-full h-11 px-4 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num focus:outline-none focus:ring-2 focus:ring-cyan-500"
                       />
                     </div>
-                    <button
-                      type="submit"
-                      disabled={loading}
-                      className="w-full h-12 px-5 rounded-xl bg-cyan-600 hover:bg-cyan-700 disabled:opacity-60 text-white text-sm font-semibold transition-colors"
-                    >
-                      {loading ? 'Verifying...' : 'Verify & Sign In'}
-                    </button>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmation(null);
+                          setOtp('');
+                          setAuthError(null);
+                        }}
+                        className="h-12 px-4 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold"
+                      >
+                        Back
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={loading}
+                        className="flex-1 h-12 px-5 rounded-xl bg-cyan-600 hover:bg-cyan-700 disabled:opacity-60 text-white text-sm font-semibold transition-colors"
+                      >
+                        {loading ? 'Verifying...' : 'Verify & Sign In'}
+                      </button>
+                    </div>
                   </form>
                 )}
               </>
