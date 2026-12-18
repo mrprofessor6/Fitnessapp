@@ -10,7 +10,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { Loader2 } from 'lucide-react';
-import { AdmissionsView } from './components/AdmissionsView';
+import { AdmissionsView, MemberFilterTab } from './components/AdmissionsView';
 import { AppShell, NavTab } from './components/AppShell';
 import { AuthScreen, parsePortalFromUrl, syncPortalInUrl } from './components/AuthScreen';
 import { ClientPortalView } from './components/ClientPortalView';
@@ -74,6 +74,7 @@ function ManojFitnessApp() {
   const [profileError, setProfileError] = useState<string | null>(null);
   const [previewRole, setPreviewRole] = useState<UserRole | null>(null);
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
+  const [memberFilter, setMemberFilter] = useState<MemberFilterTab>('all');
   const [seeding, setSeeding] = useState(false);
 
   // Firestore Collections State
@@ -430,8 +431,12 @@ function ManojFitnessApp() {
           products={products}
           sales={sales}
           ptSessions={ptSessions}
+          payroll={payroll}
           notifications={notifications}
-          onNavigate={setActiveTab}
+          onNavigate={(tab, nextFilter) => {
+            if (nextFilter) setMemberFilter(nextFilter);
+            setActiveTab(tab);
+          }}
           onSeedDemo={handleSeedDemo}
           seeding={seeding}
         />
@@ -444,6 +449,7 @@ function ManojFitnessApp() {
           calendarMode={calendarMode}
           members={members}
           membershipPlans={membershipPlans}
+          initialFilter={memberFilter}
         />
       )}
 

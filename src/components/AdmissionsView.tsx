@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Calendar, Plus, RefreshCw, Search, Settings, Trash2, UserPlus, Wallet, X } from 'lucide-react';
 import {
   collectDueOrRenew,
@@ -25,12 +25,15 @@ import {
   todayISO,
 } from '../utils/nepaliDate';
 
+export type MemberFilterTab = 'all' | 'active' | 'due' | 'paid' | 'expiring';
+
 interface AdmissionsViewProps {
   profile: UserProfile;
   effectiveRole: UserRole;
   calendarMode: CalendarMode;
   members: Member[];
   membershipPlans: MembershipPlan[];
+  initialFilter?: MemberFilterTab;
 }
 
 export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
@@ -39,11 +42,18 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
   calendarMode,
   members,
   membershipPlans,
+  initialFilter,
 }) => {
   const isAdmin = effectiveRole === 'admin';
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'due' | 'active' | 'expiring'>('all');
+  const [statusFilter, setStatusFilter] = useState<MemberFilterTab>(initialFilter ?? 'all');
   const [staffFilter, setStaffFilter] = useState<string>('all');
+
+  useEffect(() => {
+    if (initialFilter) {
+      setStatusFilter(initialFilter);
+    }
+  }, [initialFilter]);
 
   const [showAdmissionModal, setShowAdmissionModal] = useState(false);
   const [showPlanModal, setShowPlanModal] = useState(false);
@@ -117,7 +127,8 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
       const matchesStatus =
         statusFilter === 'all' ||
         (statusFilter === 'due' && m.dueAmount > 0) ||
-        (statusFilter === 'active' && daysRemaining(m.expiryDate) > 7) ||
+        (statusFilter === 'paid' && m.dueAmount <= 0) ||
+        (statusFilter === 'active' && daysRemaining(m.expiryDate) >= 0) ||
         (statusFilter === 'expiring' && daysRemaining(m.expiryDate) <= 7);
       const matchesStaff = staffFilter === 'all' || m.enrolledByUid === staffFilter;
       return matchesSearch && matchesStatus && matchesStaff;
@@ -312,8 +323,8 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
-            {(['all', 'due', 'active', 'expiring'] as const).map((tab) => (
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
+            {(['all', 'active', 'due', 'paid', 'expiring'] as const).map((tab) => (
               <button
                 key={tab}
                 type="button"
@@ -324,7 +335,7 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
                     : 'text-slate-600 dark:text-slate-400'
                 }`}
               >
-                {tab === 'due' ? 'With Due' : tab}
+                {tab === 'due' ? 'With Due' : tab === 'paid' ? 'Paid Full' : tab}
               </button>
             ))}
           </div>
