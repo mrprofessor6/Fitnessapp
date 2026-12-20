@@ -73,7 +73,7 @@
         "memberUserId": { "type": "string", "maxLength": 128 },
         "type": { "type": "string", "enum": ["admission", "due_clearance", "renewal"] },
         "amount": { "type": "number" },
-        "method": { "type": "string", "enum": ["cash", "qr", "bank"] },
+        "method": { "type": "string", "enum": ["cash", "fonepay", "esewa", "khalti", "qr", "bank"] },
         "date": { "type": "string", "maxLength": 32 },
         "recordedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "recordedByName": { "type": "string", "minLength": 1, "maxLength": 100 },
@@ -194,7 +194,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "type": { "type": "string", "enum": ["admission", "payment", "sale", "pt", "low_stock", "renewal_request"] },
+        "type": { "type": "string", "enum": ["admission", "payment", "sale", "pt", "low_stock", "renewal_request", "store_order", "cafe_order"] },
         "title": { "type": "string", "minLength": 1, "maxLength": 120 },
         "message": { "type": "string", "minLength": 1, "maxLength": 300 },
         "amount": { "type": "number" },
@@ -208,17 +208,83 @@
     },
     "AppSettings": {
       "title": "AppSettings",
-      "description": "Global Manoj Fitness configuration and Admin toggles for V2 features.",
+      "description": "Global Manoj Fitness configuration, owner QR/wallet details, and Admin toggles for V2 features.",
       "type": "object",
       "properties": {
         "gymName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "cafeEnabled": { "type": "boolean" },
         "trainingGuideEnabled": { "type": "boolean" },
+        "workoutTrackerEnabled": { "type": "boolean" },
         "defaultTrainerCommissionPct": { "type": "number" },
+        "paymentReceiverName": { "type": "string", "maxLength": 100 },
+        "fonepayQrUrl": { "type": "string", "maxLength": 300 },
+        "fonepayNumber": { "type": "string", "maxLength": 60 },
+        "esewaId": { "type": "string", "maxLength": 60 },
+        "khaltiId": { "type": "string", "maxLength": 60 },
         "updatedBy": { "type": "string", "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["gymName", "cafeEnabled", "trainingGuideEnabled", "defaultTrainerCommissionPct", "updatedBy", "updatedAt"]
+    },
+    "ClientOrder": {
+      "title": "ClientOrder",
+      "description": "Member-initiated renewal requests, supplement/gear purchases, and cafe orders awaiting approval.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "customerPhone": { "type": "string", "maxLength": 30 },
+        "memberId": { "type": "string", "maxLength": 128 },
+        "enrolledByUid": { "type": "string", "maxLength": 128 },
+        "enrolledByRole": { "type": "string", "enum": ["admin", "trainer", "reception_staff"] },
+        "orderType": { "type": "string", "enum": ["renewal", "store_order", "cafe_order"] },
+        "planId": { "type": "string", "maxLength": 128 },
+        "planName": { "type": "string", "maxLength": 80 },
+        "planMonths": { "type": "number" },
+        "productId": { "type": "string", "maxLength": 128 },
+        "itemName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "category": { "type": "string", "enum": ["supplement", "gear", "cafe"] },
+        "quantity": { "type": "number" },
+        "unitPrice": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["cash", "fonepay", "esewa", "khalti", "qr", "bank"] },
+        "paymentRef": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewNote": { "type": "string", "maxLength": 200 },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 100 },
+        "reviewedByRole": { "type": "string", "enum": ["admin", "trainer", "reception_staff"] },
+        "date": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "customerName", "orderType", "itemName", "quantity", "unitPrice", "totalAmount", "paymentMethod", "status", "date", "createdAt", "updatedAt"]
+    },
+    "WorkoutLog": {
+      "title": "WorkoutLog",
+      "description": "Member daily exercise start/complete log with weekly auto-expiry or optional 1-month retention.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "exerciseId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "exerciseName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "muscle": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "track": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "setsReps": { "type": "string", "maxLength": 60 },
+        "date": { "type": "string", "maxLength": 32 },
+        "weekStart": { "type": "string", "maxLength": 32 },
+        "startedAtMs": { "type": "number" },
+        "completedAtMs": { "type": "number" },
+        "durationSec": { "type": "number" },
+        "status": { "type": "string", "enum": ["in_progress", "completed"] },
+        "retentionMode": { "type": "string", "enum": ["weekly", "monthly"] },
+        "expiresAt": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "exerciseId", "exerciseName", "muscle", "track", "setsReps", "date", "weekStart", "startedAtMs", "status", "retentionMode", "expiresAt", "createdAt", "updatedAt"]
     },
     "RoleInvite": {
       "title": "RoleInvite",
@@ -286,6 +352,14 @@
     "/membershipPlans/{planId}": {
       "schema": { "$ref": "#/entities/MembershipPlan" },
       "description": "Admin-managed gym membership plans for Students and Members/Workers."
+    },
+    "/clientOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/ClientOrder" },
+      "description": "Member-initiated renewal requests, gear purchases, and cafe orders with approval workflow."
+    },
+    "/workoutLogs/{logId}": {
+      "schema": { "$ref": "#/entities/WorkoutLog" },
+      "description": "V2 member exercise tracking logs with weekly or 1-month retention."
     }
   }
 }

@@ -174,7 +174,7 @@ service cloud.firestore {
         && (!('memberUserId' in data) || (data.memberUserId is string && data.memberUserId.size() <= 128))
         && data.type in ['admission', 'due_clearance', 'renewal']
         && data.amount is number && data.amount > 0 && data.amount <= 10000000
-        && data.method in ['cash', 'qr', 'bank']
+        && isValidPaymentMethod(data.method)
         && data.date is string && data.date.size() >= 4 && data.date.size() <= 32
         && isValidId(data.recordedByUid)
         && data.recordedByName is string && data.recordedByName.size() >= 1 && data.recordedByName.size() <= 100
@@ -277,7 +277,7 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'type', 'title', 'message', 'amount', 'actorUid', 'actorName', 'actorRole', 'isRead', 'createdAt'])
         && data.keys().hasOnly(['id', 'type', 'title', 'message', 'amount', 'actorUid', 'actorName', 'actorRole', 'isRead', 'createdAt'])
         && isValidId(data.id) && data.id == notifId
-        && data.type in ['admission', 'payment', 'sale', 'pt', 'low_stock', 'renewal_request']
+        && data.type in ['admission', 'payment', 'sale', 'pt', 'low_stock', 'renewal_request', 'store_order', 'cafe_order']
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
         && data.message is string && data.message.size() >= 1 && data.message.size() <= 300
         && data.amount is number && data.amount >= 0 && data.amount <= 10000000
@@ -290,12 +290,76 @@ service cloud.firestore {
 
     function isValidAppSettings(data) {
       return data.keys().hasAll(['gymName', 'cafeEnabled', 'trainingGuideEnabled', 'defaultTrainerCommissionPct', 'updatedBy', 'updatedAt'])
-        && data.keys().hasOnly(['gymName', 'cafeEnabled', 'trainingGuideEnabled', 'defaultTrainerCommissionPct', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['gymName', 'cafeEnabled', 'trainingGuideEnabled', 'workoutTrackerEnabled', 'defaultTrainerCommissionPct', 'paymentReceiverName', 'fonepayQrUrl', 'fonepayNumber', 'esewaId', 'khaltiId', 'updatedBy', 'updatedAt'])
         && data.gymName is string && data.gymName.size() >= 1 && data.gymName.size() <= 80
         && data.cafeEnabled is bool
         && data.trainingGuideEnabled is bool
+        && (!('workoutTrackerEnabled' in data) || data.workoutTrackerEnabled is bool)
         && data.defaultTrainerCommissionPct is number && data.defaultTrainerCommissionPct >= 0 && data.defaultTrainerCommissionPct <= 100
+        && (!('paymentReceiverName' in data) || (data.paymentReceiverName is string && data.paymentReceiverName.size() <= 100))
+        && (!('fonepayQrUrl' in data) || (data.fonepayQrUrl is string && data.fonepayQrUrl.size() <= 300))
+        && (!('fonepayNumber' in data) || (data.fonepayNumber is string && data.fonepayNumber.size() <= 60))
+        && (!('esewaId' in data) || (data.esewaId is string && data.esewaId.size() <= 60))
+        && (!('khaltiId' in data) || (data.khaltiId is string && data.khaltiId.size() <= 60))
         && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentMethod(m) {
+      return m in ['cash', 'fonepay', 'esewa', 'khalti', 'qr', 'bank'];
+    }
+
+    function isValidClientOrder(data, orderId) {
+      return data.keys().hasAll(['id', 'userId', 'customerName', 'orderType', 'itemName', 'quantity', 'unitPrice', 'totalAmount', 'paymentMethod', 'status', 'date', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'customerName', 'customerPhone', 'memberId', 'enrolledByUid', 'enrolledByRole', 'orderType', 'planId', 'planName', 'planMonths', 'productId', 'itemName', 'category', 'quantity', 'unitPrice', 'totalAmount', 'paymentMethod', 'paymentRef', 'status', 'reviewNote', 'reviewedByUid', 'reviewedByName', 'reviewedByRole', 'date', 'createdAt', 'updatedAt'])
+        && isValidId(data.id) && data.id == orderId
+        && isValidId(data.userId)
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100
+        && (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 30))
+        && (!('memberId' in data) || isValidId(data.memberId))
+        && (!('enrolledByUid' in data) || isValidId(data.enrolledByUid))
+        && (!('enrolledByRole' in data) || isValidActorRole(data.enrolledByRole))
+        && data.orderType in ['renewal', 'store_order', 'cafe_order']
+        && (!('planId' in data) || isValidId(data.planId))
+        && (!('planName' in data) || (data.planName is string && data.planName.size() <= 80))
+        && (!('planMonths' in data) || (data.planMonths is number && data.planMonths >= 1 && data.planMonths <= 60))
+        && (!('productId' in data) || isValidId(data.productId))
+        && data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 100
+        && (!('category' in data) || data.category in ['supplement', 'gear', 'cafe'])
+        && data.quantity is number && data.quantity >= 1 && data.quantity <= 100
+        && data.unitPrice is number && data.unitPrice >= 0 && data.unitPrice <= 10000000
+        && data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 100000000
+        && isValidPaymentMethod(data.paymentMethod)
+        && (!('paymentRef' in data) || (data.paymentRef is string && data.paymentRef.size() <= 120))
+        && data.status in ['pending', 'approved', 'rejected']
+        && (!('reviewNote' in data) || (data.reviewNote is string && data.reviewNote.size() <= 200))
+        && (!('reviewedByUid' in data) || isValidId(data.reviewedByUid))
+        && (!('reviewedByName' in data) || (data.reviewedByName is string && data.reviewedByName.size() <= 100))
+        && (!('reviewedByRole' in data) || isValidActorRole(data.reviewedByRole))
+        && data.date is string && data.date.size() >= 8 && data.date.size() <= 32
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkoutLog(data, logId) {
+      return data.keys().hasAll(['id', 'userId', 'exerciseId', 'exerciseName', 'muscle', 'track', 'setsReps', 'date', 'weekStart', 'startedAtMs', 'status', 'retentionMode', 'expiresAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'exerciseId', 'exerciseName', 'muscle', 'track', 'setsReps', 'date', 'weekStart', 'startedAtMs', 'completedAtMs', 'durationSec', 'status', 'retentionMode', 'expiresAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.id) && data.id == logId
+        && isValidId(data.userId)
+        && data.exerciseId is string && data.exerciseId.size() >= 1 && data.exerciseId.size() <= 64
+        && data.exerciseName is string && data.exerciseName.size() >= 1 && data.exerciseName.size() <= 120
+        && data.muscle is string && data.muscle.size() >= 1 && data.muscle.size() <= 40
+        && data.track is string && data.track.size() >= 1 && data.track.size() <= 40
+        && data.setsReps is string && data.setsReps.size() <= 60
+        && data.date is string && data.date.size() >= 8 && data.date.size() <= 32
+        && data.weekStart is string && data.weekStart.size() >= 8 && data.weekStart.size() <= 32
+        && data.startedAtMs is number && data.startedAtMs >= 0
+        && (!('completedAtMs' in data) || (data.completedAtMs is number && data.completedAtMs >= 0))
+        && (!('durationSec' in data) || (data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 86400))
+        && data.status in ['in_progress', 'completed']
+        && data.retentionMode in ['weekly', 'monthly']
+        && data.expiresAt is string && data.expiresAt.size() >= 8 && data.expiresAt.size() <= 32
+        && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
@@ -511,7 +575,7 @@ service cloud.firestore {
             incoming().actorUid == request.auth.uid
             && (
               isStaffOrTrainer()
-              || (incoming().type == 'renewal_request' && incoming().actorRole == 'client')
+              || (incoming().type in ['renewal_request', 'store_order', 'cafe_order'] && incoming().actorRole == 'client')
             )
           )
         );
@@ -537,6 +601,57 @@ service cloud.firestore {
       allow create, update: if isValidId(planId) && isAdmin() && isValidMembershipPlan(incoming(), planId)
         && incoming().updatedAt == request.time;
       allow delete: if isValidId(planId) && isAdmin();
+    }
+
+    // 13. Client Orders (Renewals, Supplements/Gear Direct Buy, Cafe Orders)
+    match /clientOrders/{orderId} {
+      allow get: if isValidId(orderId) && (
+        isStaffOrTrainer()
+        || (isSignedIn() && existing().userId == request.auth.uid)
+      );
+      allow list: if isStaffOrTrainer() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(orderId) && isVerified() && isValidClientOrder(incoming(), orderId)
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(orderId) && isStaffOrTrainer() && isValidClientOrder(incoming(), orderId)
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().orderType == existing().orderType
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status == 'pending'
+        && incoming().status in ['approved', 'rejected']
+        && (
+          isAdmin()
+          || isReceptionStaff()
+          || (
+            isTrainer()
+            && (
+              existing().orderType != 'renewal'
+              || existing().enrolledByUid == request.auth.uid
+            )
+          )
+        );
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    // 14. Workout Logs (V2 Member daily exercise tracking with weekly/monthly retention)
+    match /workoutLogs/{logId} {
+      allow get: if isValidId(logId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(logId) && isVerified() && isValidWorkoutLog(incoming(), logId)
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(logId) && isVerified() && isValidWorkoutLog(incoming(), logId)
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || existing().userId == request.auth.uid);
+      allow delete: if isValidId(logId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
     }
   }
 }

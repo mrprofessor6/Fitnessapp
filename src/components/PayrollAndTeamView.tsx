@@ -1,5 +1,18 @@
-import React, { useMemo, useState } from 'react';
-import { CheckCircle2, Plus, Settings2, UserPlus, Users, Wallet, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Plus,
+  QrCode,
+  Search,
+  Settings2,
+  ShieldCheck,
+  UserPlus,
+  Users,
+  Wallet,
+  X,
+} from 'lucide-react';
 import {
   createOrUpdatePayroll,
   createRoleInvite,
@@ -72,10 +85,89 @@ export const PayrollAndTeamView: React.FC<PayrollAndTeamViewProps> = ({
   const [invSalary, setInvSalary] = useState('18000');
   const [invCommission, setInvCommission] = useState('10');
 
+  // Admin Owner Payment & QR Settings state
+  const [receiverName, setReceiverName] = useState(appSettings.paymentReceiverName ?? '');
+  const [fonepayQrUrl, setFonepayQrUrl] = useState(appSettings.fonepayQrUrl ?? '');
+  const [fonepayNumber, setFonepayNumber] = useState(appSettings.fonepayNumber ?? '');
+  const [esewaId, setEsewaId] = useState(appSettings.esewaId ?? '');
+  const [khaltiId, setKhaltiId] = useState(appSettings.khaltiId ?? '');
+  const [savingPaySettings, setSavingPaySettings] = useState(false);
+  const [paySettingsSaved, setPaySettingsSaved] = useState(false);
+
+  useEffect(() => {
+    setReceiverName(appSettings.paymentReceiverName ?? '');
+    setFonepayQrUrl(appSettings.fonepayQrUrl ?? '');
+    setFonepayNumber(appSettings.fonepayNumber ?? '');
+    setEsewaId(appSettings.esewaId ?? '');
+    setKhaltiId(appSettings.khaltiId ?? '');
+  }, [
+    appSettings.paymentReceiverName,
+    appSettings.fonepayQrUrl,
+    appSettings.fonepayNumber,
+    appSettings.esewaId,
+    appSettings.khaltiId,
+  ]);
+
+  const handleSavePaymentSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingPaySettings(true);
+    setPaySettingsSaved(false);
+    try {
+      await updateAppSettings(profile.uid, {
+        paymentReceiverName: receiverName,
+        fonepayQrUrl,
+        fonepayNumber,
+        esewaId,
+        khaltiId,
+      });
+      setPaySettingsSaved(true);
+      window.setTimeout(() => setPaySettingsSaved(false), 2500);
+    } finally {
+      setSavingPaySettings(false);
+    }
+  };
+
+  const [showUsersList, setShowUsersList] = useState(false);
+  const [showAllClients, setShowAllClients] = useState(false);
+  const [clientSearch, setClientSearch] = useState('');
+
   const teamMembers = useMemo(
     () => allUsers.filter((u) => u.role === 'trainer' || u.role === 'reception_staff'),
     [allUsers]
   );
+
+  const staffUsers = useMemo(() => {
+    const order: Record<UserRole, number> = {
+      admin: 0,
+      trainer: 1,
+      reception_staff: 2,
+      client: 3,
+    };
+    return allUsers
+      .filter((u) => u.role === 'admin' || u.role === 'trainer' || u.role === 'reception_staff')
+      .sort((a, b) => order[a.role] - order[b.role] || a.displayName.localeCompare(b.displayName));
+  }, [allUsers]);
+
+  const clientUsers = useMemo(() => {
+    const q = clientSearch.trim().toLowerCase();
+    return allUsers
+      .filter((u) => u.role === 'client')
+      .filter((u) => {
+        if (!q) return true;
+        return (
+          u.displayName.toLowerCase().includes(q) ||
+          (u.email ?? '').toLowerCase().includes(q) ||
+          (u.phone ?? '').toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => a.displayName.localeCompare(b.displayName));
+  }, [allUsers, clientSearch]);
+
+  const totalClientCount = useMemo(
+    () => allUsers.filter((u) => u.role === 'client').length,
+    [allUsers]
+  );
+  const visibleClients = showAllClients ? clientUsers : clientUsers.slice(0, 6);
 
   // Suggested commission from Trainer's brought-in admissions + supplement/gear sales
   const getSuggestedCommission = (user: UserProfile) => {
@@ -410,60 +502,249 @@ export const PayrollAndTeamView: React.FC<PayrollAndTeamViewProps> = ({
       {/* Admin Controls: Team Roster & V2 Feature Flags */}
       {isAdmin && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-7 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6">
-            <h2 className="font-display text-base font-bold mb-4">Registered Users & Team Roles</h2>
-            <div className="divide-y divide-slate-100 dark:divide-slate-800">
-              {allUsers.map((u) => (
-                <div key={u.uid} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold truncate">{u.displayName}</div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                      {u.email || u.phone || u.uid}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <select
-                      value={u.role}
-                      disabled={u.email === 'dollareyprofessor6@gmail.com'}
-                      onChange={(e) =>
-                        updateUserRoleAndComp({
-                          user: u,
-                          role: e.target.value as UserRole,
-                          baseSalary: u.baseSalary ?? 18000,
-                          commissionRatePct: e.target.value === 'trainer' ? u.commissionRatePct || 10 : 0,
-                        })
-                      }
-                      className="h-8 px-2.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium"
-                    >
-                      <option value="admin">Admin</option>
-                      <option value="trainer">Trainer (Commission)</option>
-                      <option value="reception_staff">Reception Staff</option>
-                      <option value="client">Client</option>
-                    </select>
+          <div className="lg:col-span-7 space-y-6">
+            {/* Staff & Team Members Layout (Admin, Trainers, Reception) */}
+            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-cyan-600" />
+                  <div>
+                    <h2 className="font-display text-base font-bold">Staff &amp; Team Members</h2>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Admins, Trainers, and Reception Staff managing gym operations
+                    </p>
                   </div>
                 </div>
-              ))}
+                <span className="text-xs font-mono-num font-semibold text-cyan-700 dark:text-cyan-300 bg-cyan-50 dark:bg-cyan-950/50 border border-cyan-200/80 dark:border-cyan-900/60 px-2.5 py-1 rounded-lg shrink-0">
+                  {staffUsers.length} active
+                </span>
+              </div>
+
+              {staffUsers.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400 py-4 text-center">
+                  No staff accounts configured yet. Use Add Trainer / Staff above to invite team members.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {staffUsers.map((u) => {
+                    const roleLabel =
+                      u.role === 'admin'
+                        ? 'Admin / Owner'
+                        : u.role === 'trainer'
+                        ? 'Trainer'
+                        : 'Reception Staff';
+                    const roleTone =
+                      u.role === 'admin'
+                        ? 'text-cyan-700 dark:text-cyan-300 bg-cyan-50 dark:bg-cyan-950/60 border-cyan-200 dark:border-cyan-900/70'
+                        : u.role === 'trainer'
+                        ? 'text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-900/70'
+                        : 'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-900/70';
+
+                    return (
+                      <div
+                        key={u.uid}
+                        className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 flex flex-col justify-between gap-3"
+                      >
+                        <div className="space-y-1.5 min-w-0">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                              {u.displayName}
+                            </div>
+                            <span
+                              className={`text-[10px] font-semibold px-2 py-0.5 rounded-md border shrink-0 whitespace-nowrap ${roleTone}`}
+                            >
+                              {roleLabel}
+                            </span>
+                          </div>
+                          <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                            {u.email || u.phone || u.uid}
+                          </div>
+                          {u.role !== 'admin' && (
+                            <div className="text-[11px] font-mono-num text-slate-600 dark:text-slate-300 pt-0.5">
+                              Base: {formatNPR(u.baseSalary ?? 18000)}
+                              {u.role === 'trainer'
+                                ? ` · Comm: ${u.commissionRatePct || appSettings.defaultTrainerCommissionPct || 10}%`
+                                : ' · Salaried'}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="pt-2.5 border-t border-slate-200/70 dark:border-slate-700/70 flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400">Role</span>
+                          <select
+                            value={u.role}
+                            disabled={u.email === 'dollareyprofessor6@gmail.com'}
+                            onChange={(e) =>
+                              updateUserRoleAndComp({
+                                user: u,
+                                role: e.target.value as UserRole,
+                                baseSalary: u.baseSalary ?? 18000,
+                                commissionRatePct: e.target.value === 'trainer' ? u.commissionRatePct || 10 : 0,
+                              })
+                            }
+                            className="h-8 px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium disabled:opacity-60"
+                          >
+                            <option value="admin">Admin</option>
+                            <option value="trainer">Trainer (Commission)</option>
+                            <option value="reception_staff">Reception Staff</option>
+                            <option value="client">Client (Member)</option>
+                          </select>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {roleInvites.length > 0 && (
+                <div className="pt-4 border-t border-slate-100 dark:border-slate-800">
+                  <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-2">
+                    Pending Email Invitations
+                  </div>
+                  <div className="space-y-1.5">
+                    {roleInvites.map((inv) => (
+                      <div key={inv.id} className="text-xs flex items-center justify-between gap-2">
+                        <span className="truncate">
+                          {inv.displayName} ({inv.email}) —{' '}
+                          <strong>{inv.role === 'trainer' ? 'Trainer' : 'Reception'}</strong>
+                        </span>
+                        <span
+                          className={`shrink-0 font-medium ${
+                            inv.claimed ? 'text-emerald-600' : 'text-amber-600'
+                          }`}
+                        >
+                          {inv.claimed ? 'Active' : 'Awaiting Sign-In'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
-            {roleInvites.length > 0 && (
-              <div className="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800">
-                <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-2">
-                  Pending Email Invitations
+            {/* Separate Collapsible Registered Gym Users List (Hide / Show + Show More) */}
+            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Users className="w-4 h-4 text-slate-500 dark:text-slate-400" />
+                  <div>
+                    <h2 className="font-display text-base font-bold">Registered Gym Users</h2>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Member accounts ({totalClientCount}) — expand to review or promote a user to staff
+                    </p>
+                  </div>
                 </div>
-                <div className="space-y-1.5">
-                  {roleInvites.map((inv) => (
-                    <div key={inv.id} className="text-xs flex items-center justify-between">
-                      <span>
-                        {inv.displayName} ({inv.email}) — <strong>{inv.role === 'trainer' ? 'Trainer' : 'Reception'}</strong>
-                      </span>
-                      <span className={inv.claimed ? 'text-emerald-600' : 'text-amber-600'}>
-                        {inv.claimed ? 'Active' : 'Awaiting Google Sign-In'}
-                      </span>
-                    </div>
-                  ))}
-                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowUsersList((v) => !v)}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0"
+                >
+                  {showUsersList ? (
+                    <>
+                      <ChevronUp className="w-4 h-4" />
+                      <span>Hide Users</span>
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown className="w-4 h-4" />
+                      <span>Show Users ({totalClientCount})</span>
+                    </>
+                  )}
+                </button>
               </div>
-            )}
+
+              {showUsersList && (
+                <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                  {totalClientCount > 4 && (
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={clientSearch}
+                        onChange={(e) => setClientSearch(e.target.value)}
+                        placeholder="Search member name, email, or phone..."
+                        className="w-full h-9 pl-8 pr-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                      />
+                    </div>
+                  )}
+
+                  {clientUsers.length === 0 ? (
+                    <p className="text-xs text-slate-500 dark:text-slate-400 py-4 text-center">
+                      {clientSearch.trim()
+                        ? 'No registered users match your search.'
+                        : 'No member accounts registered yet.'}
+                    </p>
+                  ) : (
+                    <>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left border-collapse">
+                          <thead>
+                            <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                              <th className="py-2 pr-3">User</th>
+                              <th className="py-2 px-3">Contact</th>
+                              <th className="py-2 pl-3 text-right">Assign Role</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+                            {visibleClients.map((u) => (
+                              <tr key={u.uid} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                                <td className="py-2.5 pr-3 font-semibold text-slate-900 dark:text-slate-100">
+                                  {u.displayName}
+                                </td>
+                                <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400 truncate max-w-[200px]">
+                                  {u.email || u.phone || u.uid}
+                                </td>
+                                <td className="py-2.5 pl-3 text-right">
+                                  <select
+                                    value={u.role}
+                                    onChange={(e) =>
+                                      updateUserRoleAndComp({
+                                        user: u,
+                                        role: e.target.value as UserRole,
+                                        baseSalary: u.baseSalary ?? 18000,
+                                        commissionRatePct:
+                                          e.target.value === 'trainer' ? u.commissionRatePct || 10 : 0,
+                                      })
+                                    }
+                                    className="h-8 px-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium"
+                                  >
+                                    <option value="client">Client</option>
+                                    <option value="trainer">Trainer (Commission)</option>
+                                    <option value="reception_staff">Reception Staff</option>
+                                    <option value="admin">Admin</option>
+                                  </select>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {clientUsers.length > 6 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowAllClients((v) => !v)}
+                          className="w-full py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 transition-colors"
+                        >
+                          {showAllClients ? (
+                            <>
+                              <ChevronUp className="w-4 h-4" />
+                              <span>Show Less</span>
+                            </>
+                          ) : (
+                            <>
+                              <ChevronDown className="w-4 h-4" />
+                              <span>Show {clientUsers.length - 6} More Users</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="lg:col-span-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-5">
@@ -518,7 +799,117 @@ export const PayrollAndTeamView: React.FC<PayrollAndTeamViewProps> = ({
                   {appSettings.trainingGuideEnabled ? 'ON' : 'OFF'}
                 </button>
               </div>
+
+              <div className="flex items-center justify-between gap-4 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
+                <div>
+                  <div className="text-sm font-semibold">Daily Workout Tracker (V2)</div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400">
+                    Start/Complete timers, weekly log, 1-month retention &amp; PDF export
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateAppSettings(profile.uid, {
+                      workoutTrackerEnabled: !appSettings.workoutTrackerEnabled,
+                    })
+                  }
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                    appSettings.workoutTrackerEnabled
+                      ? 'bg-cyan-600 text-white'
+                      : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  {appSettings.workoutTrackerEnabled ? 'ON' : 'OFF'}
+                </button>
+              </div>
             </div>
+
+            {/* Owner Payment & QR Settings */}
+            <form
+              onSubmit={handleSavePaymentSettings}
+              className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3"
+            >
+              <div className="flex items-center gap-2">
+                <QrCode className="w-4 h-4 text-cyan-600" />
+                <h3 className="font-display text-sm font-bold">Owner Payment &amp; QR Details</h3>
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Shown to members during Plan Renewal, Store Buy, and Cafe Order checkout. Paste a direct HTTPS image URL for your Fonepay QR.
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-medium mb-1">Account / Receiver Name</label>
+                  <input
+                    type="text"
+                    value={receiverName}
+                    onChange={(e) => setReceiverName(e.target.value)}
+                    placeholder="Manoj Fitness"
+                    maxLength={100}
+                    className="w-full h-9 px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium mb-1">Fonepay / Merchant No.</label>
+                  <input
+                    type="text"
+                    value={fonepayNumber}
+                    onChange={(e) => setFonepayNumber(e.target.value)}
+                    placeholder="98XXXXXXXX"
+                    maxLength={60}
+                    className="w-full h-9 px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium mb-1">eSewa ID</label>
+                  <input
+                    type="text"
+                    value={esewaId}
+                    onChange={(e) => setEsewaId(e.target.value)}
+                    placeholder="98XXXXXXXX"
+                    maxLength={60}
+                    className="w-full h-9 px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium mb-1">Khalti ID</label>
+                  <input
+                    type="text"
+                    value={khaltiId}
+                    onChange={(e) => setKhaltiId(e.target.value)}
+                    placeholder="98XXXXXXXX"
+                    maxLength={60}
+                    className="w-full h-9 px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono-num"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium mb-1">Fonepay QR Image URL (HTTPS)</label>
+                <input
+                  type="url"
+                  value={fonepayQrUrl}
+                  onChange={(e) => setFonepayQrUrl(e.target.value)}
+                  placeholder="https://.../fonepay-qr.png"
+                  maxLength={300}
+                  className="w-full h-9 px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
+                  {paySettingsSaved ? 'Saved payment details.' : ''}
+                </span>
+                <button
+                  type="submit"
+                  disabled={savingPaySettings}
+                  className="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-700 disabled:opacity-60 text-white text-xs font-semibold whitespace-nowrap"
+                >
+                  {savingPaySettings ? 'Saving...' : 'Save Payment Details'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

@@ -94,7 +94,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col lg:flex-row">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 z-30">
+      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 z-30 print:hidden">
         <div className="h-16 px-6 flex items-center gap-3 border-b border-slate-100 dark:border-slate-800">
           <div className="w-9 h-9 rounded-xl bg-cyan-600 text-white flex items-center justify-center shrink-0">
             <Dumbbell className="w-4 h-4" />
@@ -168,9 +168,9 @@ export const AppShell: React.FC<AppShellProps> = ({
       </aside>
 
       {/* Main Column */}
-      <div className="flex-1 lg:pl-64 flex flex-col min-h-screen">
+      <div className="flex-1 lg:pl-64 print:pl-0 flex flex-col min-h-screen">
         {/* Top Bar: Clean floating aesthetic inspired by screenshot */}
-        <header className="sticky top-0 z-30 h-14 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800 px-4 lg:px-8 flex items-center justify-between gap-4">
+        <header className="sticky top-0 z-30 h-14 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800 px-4 lg:px-8 flex items-center justify-between gap-4 print:hidden">
           <div className="flex items-center gap-3 min-w-0">
             <div className="lg:hidden w-8 h-8 rounded-xl bg-cyan-600 text-white flex items-center justify-center shrink-0">
               <Dumbbell className="w-4 h-4" />
@@ -278,7 +278,7 @@ export const AppShell: React.FC<AppShellProps> = ({
 
         {/* Mobile Admin Preview Role Switcher Strip */}
         {profile.role === 'admin' && (
-          <div className="lg:hidden px-4 py-2 bg-slate-100/80 dark:bg-slate-900/60 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+          <div className="lg:hidden px-4 py-2 bg-slate-100/80 dark:bg-slate-900/60 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 print:hidden">
             <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
               View Mode
             </span>
@@ -298,13 +298,13 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
         )}
 
-        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-10 max-w-7xl w-full mx-auto">
+        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-10 max-w-7xl w-full mx-auto print:p-0 print:max-w-none">
           {children}
         </main>
       </div>
 
       {/* Mobile Fixed Bottom Navigation (Inspired by screenshot's clean teal active state) */}
-      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe">
+      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe print:hidden">
         <div
           className="grid items-center h-16 px-2"
           style={{ gridTemplateColumns: `repeat(${mobileNav.length}, minmax(0, 1fr))` }}

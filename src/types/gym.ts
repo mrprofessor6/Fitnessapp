@@ -4,10 +4,21 @@ export type CalendarMode = 'BS' | 'AD';
 export type ThemeMode = 'light' | 'dark';
 export type MemberStatus = 'active' | 'expiring' | 'expired';
 export type PaymentType = 'admission' | 'due_clearance' | 'renewal';
-export type PaymentMethod = 'cash' | 'qr' | 'bank';
+export type PaymentMethod = 'cash' | 'fonepay' | 'esewa' | 'khalti' | 'qr' | 'bank';
 export type ProductCategory = 'supplement' | 'gear' | 'cafe';
 export type ReportPeriod = 'daily' | 'monthly' | 'annual';
-export type NotificationType = 'admission' | 'payment' | 'sale' | 'pt' | 'low_stock' | 'renewal_request';
+export type NotificationType =
+  | 'admission'
+  | 'payment'
+  | 'sale'
+  | 'pt'
+  | 'low_stock'
+  | 'renewal_request'
+  | 'store_order'
+  | 'cafe_order';
+
+export type ClientOrderType = 'renewal' | 'store_order' | 'cafe_order';
+export type ClientOrderStatus = 'pending' | 'approved' | 'rejected';
 
 export interface UserProfile {
   uid: string;
@@ -184,7 +195,66 @@ export interface AppSettings {
   gymName: string;
   cafeEnabled: boolean;
   trainingGuideEnabled: boolean;
+  workoutTrackerEnabled?: boolean;
   defaultTrainerCommissionPct: number;
+  paymentReceiverName?: string;
+  fonepayQrUrl?: string;
+  fonepayNumber?: string;
+  esewaId?: string;
+  khaltiId?: string;
   updatedBy: string;
+  updatedAt?: unknown;
+}
+
+export interface ClientOrder {
+  id: string;
+  userId: string;
+  customerName: string;
+  customerPhone?: string;
+  memberId?: string;
+  enrolledByUid?: string;
+  enrolledByRole?: ActorRole;
+  orderType: ClientOrderType;
+  planId?: string;
+  planName?: string;
+  planMonths?: number;
+  productId?: string;
+  itemName: string;
+  category?: ProductCategory;
+  quantity: number;
+  unitPrice: number;
+  totalAmount: number;
+  paymentMethod: PaymentMethod;
+  paymentRef?: string;
+  status: ClientOrderStatus;
+  reviewNote?: string;
+  reviewedByUid?: string;
+  reviewedByName?: string;
+  reviewedByRole?: ActorRole;
+  date: string; // YYYY-MM-DD
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type WorkoutLogStatus = 'in_progress' | 'completed';
+export type WorkoutRetentionMode = 'weekly' | 'monthly';
+
+export interface WorkoutLog {
+  id: string;
+  userId: string;
+  exerciseId: string;
+  exerciseName: string;
+  muscle: string;
+  track: string;
+  setsReps: string;
+  date: string; // YYYY-MM-DD
+  weekStart: string; // YYYY-MM-DD (Monday of that week)
+  startedAtMs: number;
+  completedAtMs?: number;
+  durationSec?: number;
+  status: WorkoutLogStatus;
+  retentionMode: WorkoutRetentionMode;
+  expiresAt: string; // YYYY-MM-DD
+  createdAt?: unknown;
   updatedAt?: unknown;
 }

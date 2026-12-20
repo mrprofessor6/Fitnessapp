@@ -1,15 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Calendar, Plus, RefreshCw, Search, Settings, Trash2, UserPlus, Wallet, X } from 'lucide-react';
+import { Calendar, CheckCircle2, Clock, Plus, RefreshCw, Search, Settings, Trash2, UserPlus, Wallet, X, XCircle } from 'lucide-react';
 import {
+  approveClientOrder,
   collectDueOrRenew,
   createAdmission,
   DEFAULT_MEMBERSHIP_PLANS,
   deleteMembershipPlan,
   ensureDefaultMembershipPlans,
+  rejectClientOrder,
   saveMembershipPlan,
 } from '../services/gymService';
 import {
   CalendarMode,
+  ClientOrder,
   Member,
   MembershipPlan,
   PaymentMethod,
@@ -24,6 +27,7 @@ import {
   formatNPR,
   todayISO,
 } from '../utils/nepaliDate';
+import { formatPaymentMethod } from '../utils/paymentHelpers';
 
 export type MemberFilterTab = 'all' | 'active' | 'due' | 'paid' | 'expiring';
 
@@ -33,6 +37,7 @@ interface AdmissionsViewProps {
   calendarMode: CalendarMode;
   members: Member[];
   membershipPlans: MembershipPlan[];
+  clientOrders: ClientOrder[];
   initialFilter?: MemberFilterTab;
 }
 
@@ -42,10 +47,14 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
   calendarMode,
   members,
   membershipPlans,
+  clientOrders,
   initialFilter,
 }) => {
   const isAdmin = effectiveRole === 'admin';
+  const isTrainer = effectiveRole === 'trainer';
   const [search, setSearch] = useState('');
+  const [reviewingOrderId, setReviewingOrderId] = useState<string | null>(null);
+  const [orderNotice, setOrderNotice] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<MemberFilterTab>(initialFilter ?? 'all');
   const [staffFilter, setStaffFilter] = useState<string>('all');
 
@@ -274,6 +283,42 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
   const totalDueSum = filteredMembers.reduce((acc, m) => acc + m.dueAmount, 0);
   const computedExpiry = addMonthsISO(admissionDate, Math.max(1, planMonths));
 
+  const pendingRenewals = useMemo(() => {
+    return clientOrders.filter((o) => {
+      if (o.orderType !== 'renewal' || o.status !== 'pending') return false;
+      if (isTrainer && profile.role === 'trainer') {
+        return o.enrolledByUid === profile.uid;
+      }
+      return true;
+    });
+  }, [clientOrders, isTrainer, profile.role, profile.uid]);
+
+  const handleApproveRenewal = async (order: ClientOrder) => {
+    setOrderNotice(null);
+    setReviewingOrderId(order.id);
+    try {
+      await approveClientOrder(order, profile);
+      setOrderNotice(`Approved renewal for ${order.customerName} (${formatNPR(order.totalAmount)}).`);
+    } catch (err) {
+      setOrderNotice(err instanceof Error ? err.message : 'Unable to approve renewal.');
+    } finally {
+      setReviewingOrderId(null);
+    }
+  };
+
+  const handleRejectRenewal = async (order: ClientOrder) => {
+    setOrderNotice(null);
+    setReviewingOrderId(order.id);
+    try {
+      await rejectClientOrder(order, profile, 'Rejected during payment check');
+      setOrderNotice(`Rejected renewal request from ${order.customerName}.`);
+    } catch (err) {
+      setOrderNotice(err instanceof Error ? err.message : 'Unable to reject renewal.');
+    } finally {
+      setReviewingOrderId(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header & Controls */}
@@ -308,6 +353,93 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Pending Member Renewal Requests Queue */}
+      {(pendingRenewals.length > 0 || orderNotice) && (
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-cyan-900/70 p-4 sm:p-5 space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Clock className="w-4 h-4 text-cyan-600" />
+              <h2 className="font-display text-sm font-bold">
+                Pending Renewal Approvals ({pendingRenewals.length})
+              </h2>
+            </div>
+            {isTrainer && (
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                Showing members enrolled by you
+              </span>
+            )}
+          </div>
+
+          {orderNotice && (
+            <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 text-xs text-slate-700 dark:text-slate-200 flex items-center justify-between gap-2">
+              <span>{orderNotice}</span>
+              <button
+                type="button"
+                onClick={() => setOrderNotice(null)}
+                className="text-xs font-semibold text-cyan-600 hover:underline shrink-0"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {pendingRenewals.length > 0 && (
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {pendingRenewals.map((order) => {
+                const busy = reviewingOrderId === order.id;
+                const canReview =
+                  profile.role === 'admin' ||
+                  profile.role === 'reception_staff' ||
+                  (profile.role === 'trainer' && order.enrolledByUid === profile.uid);
+                return (
+                  <div
+                    key={order.id}
+                    className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold">
+                        {order.customerName}{' '}
+                        <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
+                          · {order.itemName}
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400 font-mono-num">
+                        {formatNPR(order.totalAmount)} · {formatPaymentMethod(order.paymentMethod)}
+                        {order.paymentRef ? ` · Ref: ${order.paymentRef}` : ''} ·{' '}
+                        {formatGymDate(order.date, calendarMode)}
+                        {!order.memberId ? ' · New unlinked member' : ''}
+                      </div>
+                    </div>
+                    {canReview && (
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleApproveRenewal(order)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Approve</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleRejectRenewal(order)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 disabled:opacity-50 text-xs font-semibold whitespace-nowrap"
+                        >
+                          <XCircle className="w-3.5 h-3.5" />
+                          <span>Reject</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Filters Bar */}
       <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -586,7 +718,9 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
                     className="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
                   >
                     <option value="cash">Cash</option>
-                    <option value="qr">Fonepay / QR</option>
+                    <option value="fonepay">Fonepay / QR</option>
+                    <option value="esewa">eSewa</option>
+                    <option value="khalti">Khalti</option>
                     <option value="bank">Bank Transfer</option>
                   </select>
                 </div>
@@ -715,7 +849,9 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
                     className="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
                   >
                     <option value="cash">Cash</option>
-                    <option value="qr">Fonepay / QR</option>
+                    <option value="fonepay">Fonepay / QR</option>
+                    <option value="esewa">eSewa</option>
+                    <option value="khalti">Khalti</option>
                     <option value="bank">Bank Transfer</option>
                   </select>
                 </div>

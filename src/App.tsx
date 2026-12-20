@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import {
   collection,
@@ -22,6 +22,7 @@ import { ReportsView } from './components/ReportsView';
 import { StoreInventoryView } from './components/StoreInventoryView';
 import { auth, db, handleFirestoreError, OperationType, signOutUser } from './firebase';
 import {
+  cleanupExpiredWorkoutLogs,
   ensureAppSettings,
   ensureDefaultMembershipPlans,
   ensureUserProfile,
@@ -32,6 +33,7 @@ import {
   AdminNotification,
   AppSettings,
   CalendarMode,
+  ClientOrder,
   Member,
   MembershipPlan,
   PaymentRecord,
@@ -44,12 +46,14 @@ import {
   ThemeMode,
   UserProfile,
   UserRole,
+  WorkoutLog,
 } from './types/gym';
 
 const DEFAULT_SETTINGS: AppSettings = {
   gymName: 'Manoj Fitness',
   cafeEnabled: false,
   trainingGuideEnabled: true,
+  workoutTrackerEnabled: false,
   defaultTrainerCommissionPct: 10,
   updatedBy: 'system',
 };
@@ -90,6 +94,9 @@ function ManojFitnessApp() {
   const [notifications, setNotifications] = useState<AdminNotification[]>([]);
   const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
   const [roleInvites, setRoleInvites] = useState<RoleInvite[]>([]);
+  const [clientOrders, setClientOrders] = useState<ClientOrder[]>([]);
+  const [workoutLogs, setWorkoutLogs] = useState<WorkoutLog[]>([]);
+  const cleanupDoneRef = useRef<string | null>(null);
 
   // Apply Dark/Light theme class to <html>
   useEffect(() => {
@@ -281,6 +288,34 @@ function ManojFitnessApp() {
       );
     }
 
+    // Client orders (ops read all recent orders; clients read only their own)
+    const ordersQuery = isOps
+      ? query(collection(db, 'clientOrders'), limit(100))
+      : query(collection(db, 'clientOrders'), where('userId', '==', uid), limit(60));
+    unsubs.push(
+      onSnapshot(
+        ordersQuery,
+        (snap) => setClientOrders(snap.docs.map((d) => d.data() as ClientOrder)),
+        (err) => handleFirestoreError(err, OperationType.LIST, 'clientOrders')
+      )
+    );
+
+    // Personal workout logs (always scoped to current uid)
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'workoutLogs'), where('userId', '==', uid), limit(120)),
+        (snap) => {
+          const logs = snap.docs.map((d) => d.data() as WorkoutLog);
+          setWorkoutLogs(logs);
+          if (cleanupDoneRef.current !== uid && logs.length > 0) {
+            cleanupDoneRef.current = uid;
+            cleanupExpiredWorkoutLogs(logs).catch(() => {});
+          }
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'workoutLogs')
+      )
+    );
+
     if (role === 'admin') {
       unsubs.push(
         onSnapshot(
@@ -449,6 +484,7 @@ function ManojFitnessApp() {
           calendarMode={calendarMode}
           members={members}
           membershipPlans={membershipPlans}
+          clientOrders={clientOrders}
           initialFilter={memberFilter}
         />
       )}
@@ -460,6 +496,7 @@ function ManojFitnessApp() {
           calendarMode={calendarMode}
           products={products}
           sales={sales}
+          clientOrders={clientOrders}
           appSettings={appSettings}
         />
       )}
@@ -509,8 +546,11 @@ function ManojFitnessApp() {
           profile={profile}
           calendarMode={calendarMode}
           memberRecord={clientMemberRecord}
+          membershipPlans={membershipPlans}
           ptSessions={ptSessions}
           products={products}
+          clientOrders={clientOrders}
+          workoutLogs={workoutLogs}
           appSettings={appSettings}
         />
       )}

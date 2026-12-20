@@ -1,9 +1,15 @@
 import React, { useMemo, useState } from 'react';
-import { Coffee, Package, Plus, ShoppingBag, X } from 'lucide-react';
-import { addOrRestockProduct, recordStoreSale } from '../services/gymService';
+import { CheckCircle2, Clock, Coffee, Package, Plus, ShoppingBag, X, XCircle } from 'lucide-react';
+import {
+  addOrRestockProduct,
+  approveClientOrder,
+  recordStoreSale,
+  rejectClientOrder,
+} from '../services/gymService';
 import {
   AppSettings,
   CalendarMode,
+  ClientOrder,
   Product,
   ProductCategory,
   SaleRecord,
@@ -11,6 +17,7 @@ import {
   UserRole,
 } from '../types/gym';
 import { formatGymDate, formatNPR, todayISO } from '../utils/nepaliDate';
+import { formatPaymentMethod } from '../utils/paymentHelpers';
 
 interface StoreInventoryViewProps {
   profile: UserProfile;
@@ -18,6 +25,7 @@ interface StoreInventoryViewProps {
   calendarMode: CalendarMode;
   products: Product[];
   sales: SaleRecord[];
+  clientOrders: ClientOrder[];
   appSettings: AppSettings;
 }
 
@@ -32,6 +40,7 @@ export const StoreInventoryView: React.FC<StoreInventoryViewProps> = ({
   calendarMode,
   products,
   sales,
+  clientOrders,
   appSettings,
 }) => {
   const isAdmin = effectiveRole === 'admin';
@@ -40,6 +49,8 @@ export const StoreInventoryView: React.FC<StoreInventoryViewProps> = ({
   const [editProduct, setEditProduct] = useState<Product | 'new' | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [reviewingOrderId, setReviewingOrderId] = useState<string | null>(null);
+  const [orderNotice, setOrderNotice] = useState<string | null>(null);
 
   // Sale state
   const [saleQty, setSaleQty] = useState(1);
@@ -163,6 +174,109 @@ export const StoreInventoryView: React.FC<StoreInventoryViewProps> = ({
           </button>
         )}
       </div>
+
+      {/* Pending Member Store & Cafe Orders */}
+      {(() => {
+        const pendingOrders = clientOrders.filter(
+          (o) =>
+            (o.orderType === 'store_order' || o.orderType === 'cafe_order') &&
+            o.status === 'pending'
+        );
+        if (pendingOrders.length === 0 && !orderNotice) return null;
+        return (
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-cyan-900/70 p-4 sm:p-5 space-y-3">
+            <div className="flex items-center gap-2">
+              <Clock className="w-4 h-4 text-cyan-600" />
+              <h2 className="font-display text-sm font-bold">
+                Pending Store &amp; Cafe Orders ({pendingOrders.length})
+              </h2>
+            </div>
+
+            {orderNotice && (
+              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 text-xs text-slate-700 dark:text-slate-200 flex items-center justify-between gap-2">
+                <span>{orderNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setOrderNotice(null)}
+                  className="text-xs font-semibold text-cyan-600 hover:underline shrink-0"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+
+            {pendingOrders.length > 0 && (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {pendingOrders.map((order) => {
+                  const busy = reviewingOrderId === order.id;
+                  return (
+                    <div
+                      key={order.id}
+                      className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold">
+                          {order.quantity}× {order.itemName}{' '}
+                          <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
+                            · {order.orderType === 'cafe_order' ? 'Cafe' : 'Store'} · {order.customerName}
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-500 dark:text-slate-400 font-mono-num">
+                          {formatNPR(order.totalAmount)} · {formatPaymentMethod(order.paymentMethod)}
+                          {order.paymentRef ? ` · Ref: ${order.paymentRef}` : ''} ·{' '}
+                          {formatGymDate(order.date, calendarMode)}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={async () => {
+                            setOrderNotice(null);
+                            setReviewingOrderId(order.id);
+                            try {
+                              await approveClientOrder(order, profile);
+                              setOrderNotice(`Completed ${order.quantity}× ${order.itemName} for ${order.customerName}.`);
+                            } catch (err) {
+                              setOrderNotice(err instanceof Error ? err.message : 'Unable to approve order.');
+                            } finally {
+                              setReviewingOrderId(null);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Approve &amp; Complete</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={async () => {
+                            setOrderNotice(null);
+                            setReviewingOrderId(order.id);
+                            try {
+                              await rejectClientOrder(order, profile, 'Rejected by staff');
+                              setOrderNotice(`Rejected order for ${order.customerName}.`);
+                            } catch (err) {
+                              setOrderNotice(err instanceof Error ? err.message : 'Unable to reject order.');
+                            } finally {
+                              setReviewingOrderId(null);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 disabled:opacity-50 text-xs font-semibold whitespace-nowrap"
+                        >
+                          <XCircle className="w-3.5 h-3.5" />
+                          <span>Reject</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Category Filter */}
       <div className="flex flex-wrap items-center justify-between gap-3">

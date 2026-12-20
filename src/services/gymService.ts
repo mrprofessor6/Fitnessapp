@@ -18,6 +18,8 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   ActorRole,
   AppSettings,
+  ClientOrder,
+  ClientOrderType,
   Member,
   MemberStatus,
   MembershipPlan,
@@ -29,8 +31,11 @@ import {
   RoleInvite,
   UserProfile,
   UserRole,
+  WorkoutLog,
+  WorkoutRetentionMode,
 } from '../types/gym';
 import { addMonthsISO, currentMonthKey, daysRemaining, todayISO } from '../utils/nepaliDate';
+import { addDaysISO, weekStartISO } from '../utils/paymentHelpers';
 
 export function makeId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 8);
@@ -73,24 +78,57 @@ export async function ensureAppSettings(adminUid: string): Promise<AppSettings> 
 
 export async function updateAppSettings(
   adminUid: string,
-  patch: Partial<Pick<AppSettings, 'cafeEnabled' | 'trainingGuideEnabled' | 'defaultTrainerCommissionPct' | 'gymName'>>
+  patch: Partial<
+    Pick<
+      AppSettings,
+      | 'cafeEnabled'
+      | 'trainingGuideEnabled'
+      | 'workoutTrackerEnabled'
+      | 'defaultTrainerCommissionPct'
+      | 'gymName'
+      | 'paymentReceiverName'
+      | 'fonepayQrUrl'
+      | 'fonepayNumber'
+      | 'esewaId'
+      | 'khaltiId'
+    >
+  >
 ) {
   const ref = doc(db, 'appSettings', 'features');
   try {
     const snap = await getDoc(ref);
-    const current = snap.exists()
+    const current: AppSettings = snap.exists()
       ? (snap.data() as AppSettings)
       : {
           gymName: 'Manoj Fitness',
           cafeEnabled: false,
           trainingGuideEnabled: true,
+          workoutTrackerEnabled: false,
           defaultTrainerCommissionPct: 10,
+          updatedBy: adminUid,
         };
+    const paymentReceiverName = clampStr(
+      patch.paymentReceiverName ?? current.paymentReceiverName,
+      100
+    );
+    const fonepayQrUrl = clampStr(patch.fonepayQrUrl ?? current.fonepayQrUrl, 300);
+    const fonepayNumber = clampStr(patch.fonepayNumber ?? current.fonepayNumber, 60);
+    const esewaId = clampStr(patch.esewaId ?? current.esewaId, 60);
+    const khaltiId = clampStr(patch.khaltiId ?? current.khaltiId, 60);
     await setDoc(ref, {
       gymName: clampStr(patch.gymName ?? current.gymName, 80) || 'Manoj Fitness',
       cafeEnabled: patch.cafeEnabled ?? current.cafeEnabled,
       trainingGuideEnabled: patch.trainingGuideEnabled ?? current.trainingGuideEnabled,
-      defaultTrainerCommissionPct: Number(patch.defaultTrainerCommissionPct ?? current.defaultTrainerCommissionPct),
+      workoutTrackerEnabled:
+        patch.workoutTrackerEnabled ?? current.workoutTrackerEnabled ?? false,
+      defaultTrainerCommissionPct: Number(
+        patch.defaultTrainerCommissionPct ?? current.defaultTrainerCommissionPct
+      ),
+      ...(paymentReceiverName ? { paymentReceiverName } : {}),
+      ...(fonepayQrUrl ? { fonepayQrUrl } : {}),
+      ...(fonepayNumber ? { fonepayNumber } : {}),
+      ...(esewaId ? { esewaId } : {}),
+      ...(khaltiId ? { khaltiId } : {}),
       updatedBy: adminUid,
       updatedAt: serverTimestamp(),
     });
@@ -135,20 +173,24 @@ export async function ensureUserProfile(firebaseUser: User): Promise<UserProfile
     let commissionRatePct = 0;
     let inviteId: string | undefined;
 
-    if (!isOwner && email) {
-      const invQ = query(
-        collection(db, 'roleInvites'),
-        where('email', '==', email),
-        where('claimed', '==', false),
-        limit(1)
-      );
-      const invSnap = await getDocs(invQ);
-      if (!invSnap.empty) {
-        const inv = invSnap.docs[0].data() as RoleInvite;
-        role = inv.role;
-        baseSalary = inv.baseSalary;
-        commissionRatePct = inv.commissionRatePct;
-        inviteId = inv.id;
+    if (!isOwner && email && firebaseUser.emailVerified) {
+      try {
+        const invQ = query(
+          collection(db, 'roleInvites'),
+          where('email', '==', email),
+          where('claimed', '==', false),
+          limit(1)
+        );
+        const invSnap = await getDocs(invQ);
+        if (!invSnap.empty) {
+          const inv = invSnap.docs[0].data() as RoleInvite;
+          role = inv.role;
+          baseSalary = inv.baseSalary;
+          commissionRatePct = inv.commissionRatePct;
+          inviteId = inv.id;
+        }
+      } catch (inviteErr) {
+        console.warn('Skipping role invite lookup:', inviteErr);
       }
     }
 
@@ -758,6 +800,345 @@ export async function sendRenewalRequest(member: Member, actor: UserProfile) {
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `notifications/${notifId}`);
+  }
+}
+
+export async function submitClientOrder(params: {
+  actor: UserProfile;
+  memberRecord: Member | null;
+  orderType: ClientOrderType;
+  plan?: MembershipPlan;
+  product?: Product;
+  quantity?: number;
+  paymentMethod: PaymentMethod;
+  paymentRef?: string;
+}) {
+  const orderId = makeId('ord');
+  const notifId = makeId('not');
+  const date = todayISO();
+  const quantity = Math.max(1, Math.min(100, Math.round(params.quantity ?? 1)));
+
+  let unitPrice = 0;
+  let itemName = 'Order';
+  if (params.orderType === 'renewal' && params.plan) {
+    unitPrice = Math.max(0, Number(params.plan.price));
+    itemName = params.plan.name;
+  } else if (params.product) {
+    unitPrice = Math.max(0, Number(params.product.unitPrice));
+    itemName = params.product.name;
+  }
+  const totalAmount = unitPrice * quantity;
+  const actorRole: UserRole = params.actor.role;
+
+  const orderDoc: ClientOrder = {
+    id: orderId,
+    userId: params.actor.uid,
+    customerName: clampStr(params.memberRecord?.fullName || params.actor.displayName, 100) || 'Member',
+    ...(params.memberRecord?.phone || params.actor.phone
+      ? { customerPhone: clampStr(params.memberRecord?.phone || params.actor.phone, 30) }
+      : {}),
+    ...(params.memberRecord?.id ? { memberId: params.memberRecord.id } : {}),
+    ...(params.memberRecord?.enrolledByUid ? { enrolledByUid: params.memberRecord.enrolledByUid } : {}),
+    ...(params.memberRecord?.enrolledByRole ? { enrolledByRole: params.memberRecord.enrolledByRole } : {}),
+    orderType: params.orderType,
+    ...(params.plan?.id ? { planId: params.plan.id } : {}),
+    ...(params.plan?.name ? { planName: clampStr(params.plan.name, 80) } : {}),
+    ...(params.plan?.durationMonths ? { planMonths: params.plan.durationMonths } : {}),
+    ...(params.product?.id ? { productId: params.product.id } : {}),
+    itemName: clampStr(itemName, 100),
+    ...(params.product?.category ? { category: params.product.category } : {}),
+    quantity,
+    unitPrice,
+    totalAmount,
+    paymentMethod: params.paymentMethod,
+    ...(params.paymentRef?.trim() ? { paymentRef: clampStr(params.paymentRef, 120) } : {}),
+    status: 'pending',
+    date,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  const notifType =
+    params.orderType === 'renewal'
+      ? 'renewal_request'
+      : params.orderType === 'cafe_order'
+      ? 'cafe_order'
+      : 'store_order';
+  const notifLabel =
+    params.orderType === 'renewal'
+      ? 'Renewal Order'
+      : params.orderType === 'cafe_order'
+      ? 'Cafe Order'
+      : 'Store Order';
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'clientOrders', orderId), orderDoc);
+  batch.set(doc(db, 'notifications', notifId), {
+    id: notifId,
+    type: notifType,
+    title: `${notifLabel}: ${orderDoc.customerName}`,
+    message: clampStr(
+      `${orderDoc.customerName} submitted ${quantity}× ${itemName} via ${params.paymentMethod.toUpperCase()}${
+        params.paymentRef?.trim() ? ` (Ref: ${params.paymentRef.trim()})` : ''
+      }. Awaiting approval.`,
+      300
+    ),
+    amount: totalAmount,
+    actorUid: params.actor.uid,
+    actorName: clampStr(params.actor.displayName, 100),
+    actorRole,
+    isRead: false,
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `clientOrders/${orderId}`);
+  }
+}
+
+export async function approveClientOrder(order: ClientOrder, reviewer: UserProfile) {
+  const actorRole: ActorRole =
+    reviewer.role === 'trainer' || reviewer.role === 'reception_staff'
+      ? reviewer.role
+      : 'admin';
+  const commissionEligible = actorRole === 'trainer' || actorRole === 'admin';
+  const today = todayISO();
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const orderRef = doc(db, 'clientOrders', order.id);
+      const orderSnap = await tx.get(orderRef);
+      if (!orderSnap.exists()) throw new Error('Order no longer exists.');
+      const current = orderSnap.data() as ClientOrder;
+      if (current.status !== 'pending') throw new Error('Order has already been reviewed.');
+
+      let memberSnapData: Member | null = null;
+      let productSnapData: Product | null = null;
+
+      if (current.orderType === 'renewal' && current.memberId) {
+        const memRef = doc(db, 'members', current.memberId);
+        const memSnap = await tx.get(memRef);
+        if (memSnap.exists()) memberSnapData = memSnap.data() as Member;
+      }
+
+      if ((current.orderType === 'store_order' || current.orderType === 'cafe_order') && current.productId) {
+        const prodRef = doc(db, 'products', current.productId);
+        const prodSnap = await tx.get(prodRef);
+        if (prodSnap.exists()) {
+          productSnapData = prodSnap.data() as Product;
+          if (current.orderType === 'store_order' && productSnapData.stockQty < current.quantity) {
+            throw new Error(`Only ${productSnapData.stockQty} left in stock for ${productSnapData.name}.`);
+          }
+        }
+      }
+
+      // Apply renewal to member & create payment record
+      if (current.orderType === 'renewal' && memberSnapData && current.memberId) {
+        const baseDate = memberSnapData.expiryDate >= today ? memberSnapData.expiryDate : today;
+        const months = Math.max(1, current.planMonths ?? 1);
+        const newExpiry = addMonthsISO(baseDate, months);
+        const newTotalFee = memberSnapData.totalFee + current.totalAmount;
+        const newPaid = memberSnapData.paidAmount + current.totalAmount;
+        const newDue = Math.max(0, newTotalFee - newPaid);
+
+        tx.update(doc(db, 'members', current.memberId), {
+          planName: clampStr(current.planName || current.itemName, 80),
+          planMonths: months,
+          expiryDate: newExpiry,
+          totalFee: newTotalFee,
+          paidAmount: newPaid,
+          dueAmount: newDue,
+          status: computeMemberStatus(newExpiry),
+          updatedAt: serverTimestamp(),
+        });
+
+        if (current.totalAmount > 0) {
+          const paymentId = makeId('pay');
+          tx.set(doc(db, 'payments', paymentId), {
+            id: paymentId,
+            memberId: memberSnapData.id,
+            memberName: memberSnapData.fullName,
+            ...(memberSnapData.userId ? { memberUserId: memberSnapData.userId } : {}),
+            type: 'renewal' as PaymentType,
+            amount: current.totalAmount,
+            method: current.paymentMethod,
+            date: today,
+            recordedByUid: reviewer.uid,
+            recordedByName: clampStr(reviewer.displayName, 100),
+            ...(reviewer.email ? { recordedByEmail: clampStr(reviewer.email, 160) } : {}),
+            recordedByRole: actorRole,
+            commissionEligible,
+            createdAt: serverTimestamp(),
+          });
+        }
+      }
+
+      // Apply store/cafe sale & decrement stock
+      if ((current.orderType === 'store_order' || current.orderType === 'cafe_order') && productSnapData && current.productId) {
+        const nextStock = Math.max(0, productSnapData.stockQty - current.quantity);
+        tx.update(doc(db, 'products', current.productId), {
+          stockQty: nextStock,
+          updatedAt: serverTimestamp(),
+        });
+
+        const saleId = makeId('sale');
+        tx.set(doc(db, 'sales', saleId), {
+          id: saleId,
+          productId: productSnapData.id,
+          itemName: productSnapData.name,
+          category: productSnapData.category,
+          quantity: current.quantity,
+          unitPrice: current.unitPrice,
+          totalAmount: current.totalAmount,
+          customerName: clampStr(current.customerName, 100),
+          date: today,
+          recordedByUid: reviewer.uid,
+          recordedByName: clampStr(reviewer.displayName, 100),
+          ...(reviewer.email ? { recordedByEmail: clampStr(reviewer.email, 160) } : {}),
+          recordedByRole: actorRole,
+          commissionEligible,
+          createdAt: serverTimestamp(),
+        });
+
+        if (nextStock <= productSnapData.lowStockThreshold && productSnapData.category !== 'cafe') {
+          const lowNotifId = makeId('not');
+          tx.set(doc(db, 'notifications', lowNotifId), {
+            id: lowNotifId,
+            type: 'low_stock',
+            title: `Low Stock: ${productSnapData.name}`,
+            message: clampStr(`${productSnapData.name} dropped to ${nextStock} remaining after client order.`, 300),
+            amount: 0,
+            actorUid: reviewer.uid,
+            actorName: clampStr(reviewer.displayName, 100),
+            actorRole,
+            isRead: false,
+            createdAt: serverTimestamp(),
+          });
+        }
+      }
+
+      tx.update(orderRef, {
+        status: 'approved',
+        reviewedByUid: reviewer.uid,
+        reviewedByName: clampStr(reviewer.displayName, 100),
+        reviewedByRole: actorRole,
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `clientOrders/${order.id}`);
+  }
+}
+
+export async function rejectClientOrder(order: ClientOrder, reviewer: UserProfile, note?: string) {
+  const actorRole: ActorRole =
+    reviewer.role === 'trainer' || reviewer.role === 'reception_staff'
+      ? reviewer.role
+      : 'admin';
+  try {
+    await updateDoc(doc(db, 'clientOrders', order.id), {
+      status: 'rejected',
+      ...(note?.trim() ? { reviewNote: clampStr(note, 200) } : {}),
+      reviewedByUid: reviewer.uid,
+      reviewedByName: clampStr(reviewer.displayName, 100),
+      reviewedByRole: actorRole,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `clientOrders/${order.id}`);
+  }
+}
+
+export async function startWorkoutLog(params: {
+  userId: string;
+  exerciseId: string;
+  exerciseName: string;
+  muscle: string;
+  track: string;
+  setsReps: string;
+  retentionMode: WorkoutRetentionMode;
+}): Promise<string> {
+  const id = makeId('wlog');
+  const date = todayISO();
+  const wk = weekStartISO(date);
+  const expiresAt =
+    params.retentionMode === 'monthly' ? addDaysISO(date, 30) : addDaysISO(wk, 13);
+
+  const docData: WorkoutLog = {
+    id,
+    userId: params.userId,
+    exerciseId: clampStr(params.exerciseId, 64),
+    exerciseName: clampStr(params.exerciseName, 120),
+    muscle: clampStr(params.muscle, 40),
+    track: clampStr(params.track, 40),
+    setsReps: clampStr(params.setsReps, 60),
+    date,
+    weekStart: wk,
+    startedAtMs: Date.now(),
+    status: 'in_progress',
+    retentionMode: params.retentionMode,
+    expiresAt,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'workoutLogs', id), docData);
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `workoutLogs/${id}`);
+  }
+}
+
+export async function completeWorkoutLog(log: WorkoutLog) {
+  const nowMs = Date.now();
+  const durationSec = Math.max(1, Math.min(86400, Math.round((nowMs - log.startedAtMs) / 1000)));
+  try {
+    await updateDoc(doc(db, 'workoutLogs', log.id), {
+      status: 'completed',
+      completedAtMs: nowMs,
+      durationSec,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `workoutLogs/${log.id}`);
+  }
+}
+
+export async function applyWorkoutRetention(logs: WorkoutLog[], mode: WorkoutRetentionMode) {
+  if (logs.length === 0) return;
+  const batch = writeBatch(db);
+  logs.slice(0, 400).forEach((l) => {
+    const expiresAt =
+      mode === 'monthly' ? addDaysISO(l.date, 30) : addDaysISO(l.weekStart, 13);
+    batch.update(doc(db, 'workoutLogs', l.id), {
+      retentionMode: mode,
+      expiresAt,
+      updatedAt: serverTimestamp(),
+    });
+  });
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, 'workoutLogs');
+  }
+}
+
+export async function cleanupExpiredWorkoutLogs(logs: WorkoutLog[]): Promise<number> {
+  const today = todayISO();
+  const expired = logs.filter((l) => l.expiresAt < today);
+  if (expired.length === 0) return 0;
+  const batch = writeBatch(db);
+  expired.slice(0, 400).forEach((l) => {
+    batch.delete(doc(db, 'workoutLogs', l.id));
+  });
+  try {
+    await batch.commit();
+    return expired.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, 'workoutLogs');
   }
 }
 
