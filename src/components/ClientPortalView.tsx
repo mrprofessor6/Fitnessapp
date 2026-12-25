@@ -8,7 +8,6 @@ import {
   Coffee,
   Dumbbell,
   Flame,
-  Play,
   Receipt,
   RefreshCw,
   ShoppingBag,
@@ -30,16 +29,10 @@ import {
 } from '../types/gym';
 import { daysRemaining, formatGymDate, formatNPR } from '../utils/nepaliDate';
 import { formatPaymentMethod } from '../utils/paymentHelpers';
-import {
-  CORE_BODY_PARTS,
-  MUSCLE_GROUPS,
-  MuscleGroup,
-  TRAINING_GUIDE_EXERCISES,
-  TRAINING_TRACKS,
-  TrainingTrack,
-} from '../utils/trainingGuideData';
+import { ExerciseGuide } from '../utils/trainingGuideData';
 import { computeRankInfo } from '../utils/xpRanks';
 import { ClientCheckoutModal } from './ClientCheckoutModal';
+import { ExerciseGuideSection } from './ExerciseGuideSection';
 import { WorkoutTrackerPanel } from './WorkoutTrackerPanel';
 
 interface ClientPortalViewProps {
@@ -65,8 +58,6 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
   workoutLogs,
   appSettings,
 }) => {
-  const [selectedTrack, setSelectedTrack] = useState<TrainingTrack>('Core & Stability');
-  const [selectedMuscle, setSelectedMuscle] = useState<MuscleGroup>('Core');
   const [checkoutState, setCheckoutState] = useState<{
     mode: ClientOrderType;
     product?: Product;
@@ -132,14 +123,6 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
     (memberRecord ? 350 : 50);
   const rank = computeRankInfo(computedXp);
 
-  const filteredExercises = useMemo(
-    () =>
-      TRAINING_GUIDE_EXERCISES.filter(
-        (ex) => ex.track === selectedTrack && ex.muscle === selectedMuscle
-      ),
-    [selectedTrack, selectedMuscle]
-  );
-
   const cafeItems = useMemo(
     () => products.filter((p) => p.category === 'cafe'),
     [products]
@@ -159,7 +142,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
     return map;
   }, [workoutLogs]);
 
-  const handleStartExercise = async (ex: (typeof TRAINING_GUIDE_EXERCISES)[number]) => {
+  const handleStartExercise = async (ex: ExerciseGuide) => {
     setBusyExerciseId(ex.id);
     try {
       await startWorkoutLog({
@@ -282,6 +265,10 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
                   Enrolled via <strong>{memberRecord.enrolledByName}</strong>
                   {pendingRenewal ? ' · Renewal pending approval' : ''}
                 </>
+              ) : myOrders.some((o) => o.orderType === 'renewal' && o.status === 'approved') ? (
+                <span>Payment approved · Plan activation in progress</span>
+              ) : pendingRenewal ? (
+                <span>Plan request submitted · Waiting for approval</span>
               ) : (
                 <span>No active plan linked yet</span>
               )}
@@ -581,125 +568,13 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
 
       {/* Admin-Toggled Training Guide */}
       {appSettings.trainingGuideEnabled && (
-        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-5 print:hidden">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <div>
-              <h2 className="font-display text-base font-bold">Workout &amp; Training Guide</h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Core &amp; Stability, Full-Body Heavy, Home, and Cardio routines across all 12 muscle groups &amp; core body parts.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl shrink-0">
-              {TRAINING_TRACKS.map((track) => (
-                <button
-                  key={track}
-                  type="button"
-                  onClick={() => setSelectedTrack(track)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                    selectedTrack === track
-                      ? 'bg-cyan-600 text-white'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  {track}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap gap-1.5">
-            {MUSCLE_GROUPS.map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => setSelectedMuscle(m)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
-                  selectedMuscle === m
-                    ? 'bg-cyan-50 dark:bg-cyan-950/50 border-cyan-500 text-cyan-700 dark:text-cyan-300 font-semibold'
-                    : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
-                }`}
-              >
-                {m}
-              </button>
-            ))}
-          </div>
-
-          {(selectedMuscle === 'Core' || selectedTrack === 'Core & Stability') && (
-            <div className="rounded-xl bg-cyan-50/70 dark:bg-cyan-950/30 border border-cyan-200/80 dark:border-cyan-900/60 p-3.5">
-              <div className="text-[11px] font-semibold text-cyan-800 dark:text-cyan-300 mb-2">
-                Core Anatomy Covered
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
-                {CORE_BODY_PARTS.map((part) => (
-                  <div
-                    key={part}
-                    className="text-[11px] font-medium text-slate-700 dark:text-slate-200 bg-white/80 dark:bg-slate-900/80 border border-cyan-100 dark:border-cyan-900/50 rounded-lg px-2.5 py-1.5"
-                  >
-                    {part}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {filteredExercises.map((ex) => {
-              const activeLog = activeLogByExerciseId.get(ex.id);
-              const isBusy = busyExerciseId === ex.id;
-              return (
-                <div
-                  key={ex.id}
-                  className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 flex flex-col justify-between gap-3"
-                >
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-display text-sm font-bold">{ex.name}</span>
-                      <span className="font-mono-num text-xs font-semibold text-cyan-600 dark:text-cyan-400 shrink-0">
-                        {ex.setsReps}
-                      </span>
-                    </div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400">
-                      <span className="font-semibold text-slate-700 dark:text-slate-200">
-                        {ex.targetPart}
-                      </span>
-                      {' · '}
-                      {ex.muscle} · {ex.track} · Rest {ex.rest}
-                    </div>
-                    <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-                      {ex.cue}
-                    </p>
-                  </div>
-
-                  {appSettings.workoutTrackerEnabled && (
-                    <div className="pt-2 border-t border-slate-200/70 dark:border-slate-700/70 flex justify-end">
-                      {activeLog ? (
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => handleCompleteExercise(activeLog)}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold whitespace-nowrap"
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>Complete Exercise</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => handleStartExercise(ex)}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-700 disabled:opacity-60 text-white text-xs font-semibold whitespace-nowrap"
-                        >
-                          <Play className="w-3.5 h-3.5" />
-                          <span>Start</span>
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
+        <ExerciseGuideSection
+          workoutTrackerEnabled={appSettings.workoutTrackerEnabled}
+          activeLogByExerciseId={activeLogByExerciseId}
+          busyExerciseId={busyExerciseId}
+          onStartExercise={handleStartExercise}
+          onCompleteExercise={handleCompleteExercise}
+        />
       )}
 
       {/* V2 Daily Exercise Tracker Panel (Admin-togglable) */}

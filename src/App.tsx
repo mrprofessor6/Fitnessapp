@@ -436,9 +436,13 @@ function ManojFitnessApp() {
     );
   }
 
+  const matchingClientMembers = members.filter((m) => m.userId === profile.uid);
   const clientMemberRecord =
-    members.find((m) => m.userId === profile.uid) ??
-    (profile.role === 'admin' && previewRole === 'client' ? members[0] ?? null : null);
+    matchingClientMembers.length > 0
+      ? [...matchingClientMembers].sort((a, b) => b.expiryDate.localeCompare(a.expiryDate))[0]
+      : profile.role === 'admin' && previewRole === 'client'
+      ? members[0] ?? null
+      : null;
 
   return (
     <AppShell
@@ -485,6 +489,7 @@ function ManojFitnessApp() {
           members={members}
           membershipPlans={membershipPlans}
           clientOrders={clientOrders}
+          allUsers={allUsers}
           initialFilter={memberFilter}
         />
       )}

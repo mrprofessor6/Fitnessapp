@@ -898,13 +898,73 @@ export async function submitClientOrder(params: {
   }
 }
 
-export async function approveClientOrder(order: ClientOrder, reviewer: UserProfile) {
+export interface ApproveOrderResult {
+  memberId?: string;
+  expiryDate?: string;
+  createdMember?: boolean;
+  daysLeft?: number;
+}
+
+async function resolvePlanMonths(order: ClientOrder): Promise<number> {
+  if (order.planMonths && order.planMonths >= 1) {
+    return Math.max(1, Math.min(60, Math.round(order.planMonths)));
+  }
+  if (order.planId) {
+    try {
+      const planSnap = await getDoc(doc(db, 'membershipPlans', order.planId));
+      if (planSnap.exists()) {
+        const d = planSnap.data() as MembershipPlan;
+        if (d.durationMonths >= 1) {
+          return Math.max(1, Math.min(60, Math.round(d.durationMonths)));
+        }
+      }
+    } catch {
+      // fall through to default lookup
+    }
+    const def = DEFAULT_MEMBERSHIP_PLANS.find((p) => p.id === order.planId);
+    if (def) return def.durationMonths;
+  }
+  return 1;
+}
+
+function safeMemberPhone(raw?: string): string {
+  const cleaned = clampStr(raw, 30);
+  return cleaned.length >= 5 ? cleaned : 'Not provided';
+}
+
+export async function approveClientOrder(
+  order: ClientOrder,
+  reviewer: UserProfile
+): Promise<ApproveOrderResult> {
   const actorRole: ActorRole =
     reviewer.role === 'trainer' || reviewer.role === 'reception_staff'
       ? reviewer.role
       : 'admin';
-  const commissionEligible = actorRole === 'trainer' || actorRole === 'admin';
+  const commissionEligible = actorRole === 'trainer';
   const today = todayISO();
+
+  let fallbackMemberId: string | undefined;
+  let resolvedPlanMonths = 1;
+  if (order.orderType === 'renewal') {
+    resolvedPlanMonths = await resolvePlanMonths(order);
+    if (!order.memberId && order.userId) {
+      try {
+        const existingQ = query(
+          collection(db, 'members'),
+          where('userId', '==', order.userId),
+          limit(1)
+        );
+        const existingSnap = await getDocs(existingQ);
+        if (!existingSnap.empty) {
+          fallbackMemberId = existingSnap.docs[0].id;
+        }
+      } catch {
+        // Proceed and create a new member document if lookup isn't matched
+      }
+    }
+  }
+
+  let result: ApproveOrderResult = {};
 
   try {
     await runTransaction(db, async (tx) => {
@@ -915,12 +975,17 @@ export async function approveClientOrder(order: ClientOrder, reviewer: UserProfi
       if (current.status !== 'pending') throw new Error('Order has already been reviewed.');
 
       let memberSnapData: Member | null = null;
+      let targetMemberId: string | undefined = current.memberId || fallbackMemberId;
       let productSnapData: Product | null = null;
 
-      if (current.orderType === 'renewal' && current.memberId) {
-        const memRef = doc(db, 'members', current.memberId);
+      if (current.orderType === 'renewal' && targetMemberId) {
+        const memRef = doc(db, 'members', targetMemberId);
         const memSnap = await tx.get(memRef);
-        if (memSnap.exists()) memberSnapData = memSnap.data() as Member;
+        if (memSnap.exists()) {
+          memberSnapData = memSnap.data() as Member;
+        } else {
+          targetMemberId = undefined;
+        }
       }
 
       if ((current.orderType === 'store_order' || current.orderType === 'cafe_order') && current.productId) {
@@ -934,39 +999,103 @@ export async function approveClientOrder(order: ClientOrder, reviewer: UserProfi
         }
       }
 
-      // Apply renewal to member & create payment record
-      if (current.orderType === 'renewal' && memberSnapData && current.memberId) {
-        const baseDate = memberSnapData.expiryDate >= today ? memberSnapData.expiryDate : today;
-        const months = Math.max(1, current.planMonths ?? 1);
-        const newExpiry = addMonthsISO(baseDate, months);
-        const newTotalFee = memberSnapData.totalFee + current.totalAmount;
-        const newPaid = memberSnapData.paidAmount + current.totalAmount;
-        const newDue = Math.max(0, newTotalFee - newPaid);
+      const orderPatch: Record<string, unknown> = {
+        status: 'approved',
+        reviewedByUid: reviewer.uid,
+        reviewedByName: clampStr(reviewer.displayName, 100) || 'Staff',
+        reviewedByRole: actorRole,
+        updatedAt: serverTimestamp(),
+      };
 
-        tx.update(doc(db, 'members', current.memberId), {
-          planName: clampStr(current.planName || current.itemName, 80),
-          planMonths: months,
-          expiryDate: newExpiry,
-          totalFee: newTotalFee,
-          paidAmount: newPaid,
-          dueAmount: newDue,
-          status: computeMemberStatus(newExpiry),
-          updatedAt: serverTimestamp(),
-        });
+      // Apply renewal: update existing member OR create a brand-new linked member profile
+      if (current.orderType === 'renewal') {
+        const months = Math.max(
+          1,
+          Math.min(60, Math.round(current.planMonths ?? resolvedPlanMonths ?? 1))
+        );
+        const planLabel = clampStr(current.planName || current.itemName, 80) || 'Membership Plan';
+        let memberFullName = clampStr(current.customerName, 100) || 'Member';
+        let memberUserId = current.userId;
+        let finalExpiry = today;
 
-        if (current.totalAmount > 0) {
+        if (memberSnapData && targetMemberId) {
+          const baseDate = memberSnapData.expiryDate >= today ? memberSnapData.expiryDate : today;
+          finalExpiry = addMonthsISO(baseDate, months);
+          const newTotalFee = memberSnapData.totalFee + current.totalAmount;
+          const newPaid = memberSnapData.paidAmount + current.totalAmount;
+          const newDue = Math.max(0, newTotalFee - newPaid);
+
+          tx.update(doc(db, 'members', targetMemberId), {
+            planName: planLabel,
+            planMonths: months,
+            expiryDate: finalExpiry,
+            totalFee: newTotalFee,
+            paidAmount: newPaid,
+            dueAmount: newDue,
+            status: computeMemberStatus(finalExpiry),
+            updatedAt: serverTimestamp(),
+          });
+
+          memberFullName = memberSnapData.fullName;
+          memberUserId = memberSnapData.userId || current.userId;
+          orderPatch.memberId = targetMemberId;
+          result = {
+            memberId: targetMemberId,
+            expiryDate: finalExpiry,
+            createdMember: false,
+            daysLeft: Math.max(0, daysRemaining(finalExpiry)),
+          };
+        } else {
+          // Brand-new self-registered user: create their linked Member record & activate days
+          const newMemberId = makeId('mem');
+          finalExpiry = addMonthsISO(today, months);
+          const newMemberDoc: Member = {
+            id: newMemberId,
+            fullName: memberFullName,
+            phone: safeMemberPhone(current.customerPhone),
+            userId: current.userId,
+            planName: planLabel,
+            planMonths: months,
+            admissionDate: today,
+            expiryDate: finalExpiry,
+            totalFee: current.totalAmount,
+            paidAmount: current.totalAmount,
+            dueAmount: 0,
+            status: computeMemberStatus(finalExpiry),
+            enrolledByUid: reviewer.uid,
+            enrolledByName: clampStr(reviewer.displayName, 100) || 'Staff',
+            ...(reviewer.email ? { enrolledByEmail: clampStr(reviewer.email, 160) } : {}),
+            enrolledByRole: actorRole,
+            commissionEligible,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          };
+          tx.set(doc(db, 'members', newMemberId), newMemberDoc);
+          targetMemberId = newMemberId;
+          orderPatch.memberId = newMemberId;
+          orderPatch.enrolledByUid = reviewer.uid;
+          orderPatch.enrolledByRole = actorRole;
+          result = {
+            memberId: newMemberId,
+            expiryDate: finalExpiry,
+            createdMember: true,
+            daysLeft: Math.max(0, daysRemaining(finalExpiry)),
+          };
+        }
+
+        if (current.totalAmount > 0 && targetMemberId) {
           const paymentId = makeId('pay');
           tx.set(doc(db, 'payments', paymentId), {
             id: paymentId,
-            memberId: memberSnapData.id,
-            memberName: memberSnapData.fullName,
-            ...(memberSnapData.userId ? { memberUserId: memberSnapData.userId } : {}),
-            type: 'renewal' as PaymentType,
+            memberId: targetMemberId,
+            memberName: memberFullName,
+            ...(memberUserId ? { memberUserId } : {}),
+            type: (result.createdMember ? 'admission' : 'renewal') as PaymentType,
             amount: current.totalAmount,
             method: current.paymentMethod,
             date: today,
             recordedByUid: reviewer.uid,
-            recordedByName: clampStr(reviewer.displayName, 100),
+            recordedByName: clampStr(reviewer.displayName, 100) || 'Staff',
             ...(reviewer.email ? { recordedByEmail: clampStr(reviewer.email, 160) } : {}),
             recordedByRole: actorRole,
             commissionEligible,
@@ -995,7 +1124,7 @@ export async function approveClientOrder(order: ClientOrder, reviewer: UserProfi
           customerName: clampStr(current.customerName, 100),
           date: today,
           recordedByUid: reviewer.uid,
-          recordedByName: clampStr(reviewer.displayName, 100),
+          recordedByName: clampStr(reviewer.displayName, 100) || 'Staff',
           ...(reviewer.email ? { recordedByEmail: clampStr(reviewer.email, 160) } : {}),
           recordedByRole: actorRole,
           commissionEligible,
@@ -1011,7 +1140,7 @@ export async function approveClientOrder(order: ClientOrder, reviewer: UserProfi
             message: clampStr(`${productSnapData.name} dropped to ${nextStock} remaining after client order.`, 300),
             amount: 0,
             actorUid: reviewer.uid,
-            actorName: clampStr(reviewer.displayName, 100),
+            actorName: clampStr(reviewer.displayName, 100) || 'Staff',
             actorRole,
             isRead: false,
             createdAt: serverTimestamp(),
@@ -1019,14 +1148,141 @@ export async function approveClientOrder(order: ClientOrder, reviewer: UserProfi
         }
       }
 
+      tx.update(orderRef, orderPatch);
+    });
+    return result;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `clientOrders/${order.id}`);
+  }
+}
+
+/**
+ * Retroactively activates membership days for a renewal order that was previously
+ * marked approved before new-user member creation was fixed.
+ */
+export async function activateApprovedRenewalOrder(
+  order: ClientOrder,
+  reviewer: UserProfile
+): Promise<ApproveOrderResult> {
+  const actorRole: ActorRole =
+    reviewer.role === 'trainer' || reviewer.role === 'reception_staff'
+      ? reviewer.role
+      : 'admin';
+  const commissionEligible = actorRole === 'trainer';
+  const today = todayISO();
+  const months = await resolvePlanMonths(order);
+
+  let existingMemberId: string | undefined;
+  try {
+    const existingQ = query(
+      collection(db, 'members'),
+      where('userId', '==', order.userId),
+      limit(1)
+    );
+    const existingSnap = await getDocs(existingQ);
+    if (!existingSnap.empty) {
+      existingMemberId = existingSnap.docs[0].id;
+    }
+  } catch {
+    // ignore lookup failure and create new member
+  }
+
+  let result: ApproveOrderResult = {};
+  try {
+    await runTransaction(db, async (tx) => {
+      const orderRef = doc(db, 'clientOrders', order.id);
+      const orderSnap = await tx.get(orderRef);
+      if (!orderSnap.exists()) throw new Error('Order no longer exists.');
+      const current = orderSnap.data() as ClientOrder;
+      if (current.orderType !== 'renewal' || current.status !== 'approved' || current.memberId) {
+        throw new Error('This order is already linked or not eligible.');
+      }
+
+      const planLabel = clampStr(current.planName || current.itemName, 80) || 'Membership Plan';
+
+      if (existingMemberId) {
+        const memSnap = await tx.get(doc(db, 'members', existingMemberId));
+        if (memSnap.exists()) {
+          const existingMem = memSnap.data() as Member;
+          tx.update(orderRef, {
+            memberId: existingMemberId,
+            updatedAt: serverTimestamp(),
+          });
+          result = {
+            memberId: existingMemberId,
+            expiryDate: existingMem.expiryDate,
+            createdMember: false,
+            daysLeft: Math.max(0, daysRemaining(existingMem.expiryDate)),
+          };
+          return;
+        }
+      }
+
+      const startDate =
+        current.date && /^\d{4}-\d{2}-\d{2}$/.test(current.date) && addMonthsISO(current.date, months) >= today
+          ? current.date
+          : today;
+      const expiryDate = addMonthsISO(startDate, months);
+      const newMemberId = makeId('mem');
+
+      const newMemberDoc: Member = {
+        id: newMemberId,
+        fullName: clampStr(current.customerName, 100) || 'Member',
+        phone: safeMemberPhone(current.customerPhone),
+        userId: current.userId,
+        planName: planLabel,
+        planMonths: months,
+        admissionDate: startDate,
+        expiryDate,
+        totalFee: current.totalAmount,
+        paidAmount: current.totalAmount,
+        dueAmount: 0,
+        status: computeMemberStatus(expiryDate),
+        enrolledByUid: reviewer.uid,
+        enrolledByName: clampStr(reviewer.displayName, 100) || 'Staff',
+        ...(reviewer.email ? { enrolledByEmail: clampStr(reviewer.email, 160) } : {}),
+        enrolledByRole: actorRole,
+        commissionEligible,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      tx.set(doc(db, 'members', newMemberId), newMemberDoc);
+
+      if (current.totalAmount > 0) {
+        const paymentId = makeId('pay');
+        tx.set(doc(db, 'payments', paymentId), {
+          id: paymentId,
+          memberId: newMemberId,
+          memberName: newMemberDoc.fullName,
+          memberUserId: current.userId,
+          type: 'admission' as PaymentType,
+          amount: current.totalAmount,
+          method: current.paymentMethod,
+          date: startDate,
+          recordedByUid: reviewer.uid,
+          recordedByName: clampStr(reviewer.displayName, 100) || 'Staff',
+          ...(reviewer.email ? { recordedByEmail: clampStr(reviewer.email, 160) } : {}),
+          recordedByRole: actorRole,
+          commissionEligible,
+          createdAt: serverTimestamp(),
+        });
+      }
+
       tx.update(orderRef, {
-        status: 'approved',
-        reviewedByUid: reviewer.uid,
-        reviewedByName: clampStr(reviewer.displayName, 100),
-        reviewedByRole: actorRole,
+        memberId: newMemberId,
+        enrolledByUid: reviewer.uid,
+        enrolledByRole: actorRole,
         updatedAt: serverTimestamp(),
       });
+
+      result = {
+        memberId: newMemberId,
+        expiryDate,
+        createdMember: true,
+        daysLeft: Math.max(0, daysRemaining(expiryDate)),
+      };
     });
+    return result;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `clientOrders/${order.id}`);
   }

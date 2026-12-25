@@ -115,14 +115,22 @@ export function addDaysISO(adIso: string, days: number): string {
 
 export function addMonthsISO(adIso: string, months: number): string {
   const parts = adIso.slice(0, 10).split('-').map(Number);
-  if (parts.length !== 3) return adIso;
-  const dt = new Date(Date.UTC(parts[0], parts[1] - 1 + months, parts[2]));
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return adIso;
+  const [y, m, d] = parts;
+  const wholeMonths = Math.max(1, Math.round(months));
+  const targetMonthIndex = m - 1 + wholeMonths;
+  const targetYear = y + Math.floor(targetMonthIndex / 12);
+  const normalizedMonth = ((targetMonthIndex % 12) + 12) % 12;
+  const daysInTargetMonth = new Date(Date.UTC(targetYear, normalizedMonth + 1, 0)).getUTCDate();
+  const clampedDay = Math.min(d, daysInTargetMonth);
+  const dt = new Date(Date.UTC(targetYear, normalizedMonth, clampedDay));
   return dt.toISOString().slice(0, 10);
 }
 
 export function daysRemaining(expiryIso: string): number {
+  if (!expiryIso) return 0;
   const parts = expiryIso.slice(0, 10).split('-').map(Number);
-  if (parts.length !== 3) return 0;
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return 0;
   const expUtc = Date.UTC(parts[0], parts[1] - 1, parts[2]);
   const todayParts = todayISO().split('-').map(Number);
   const todayUtc = Date.UTC(todayParts[0], todayParts[1] - 1, todayParts[2]);

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Calendar, CheckCircle2, Clock, Plus, RefreshCw, Search, Settings, Trash2, UserPlus, Wallet, X, XCircle } from 'lucide-react';
 import {
+  activateApprovedRenewalOrder,
   approveClientOrder,
   collectDueOrRenew,
   createAdmission,
@@ -38,6 +39,7 @@ interface AdmissionsViewProps {
   members: Member[];
   membershipPlans: MembershipPlan[];
   clientOrders: ClientOrder[];
+  allUsers?: UserProfile[];
   initialFilter?: MemberFilterTab;
 }
 
@@ -48,6 +50,7 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
   members,
   membershipPlans,
   clientOrders,
+  allUsers = [],
   initialFilter,
 }) => {
   const isAdmin = effectiveRole === 'admin';
@@ -84,6 +87,7 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
+  const [linkedUserId, setLinkedUserId] = useState('');
   const [selectedPlanId, setSelectedPlanId] = useState('');
   const [planName, setPlanName] = useState(DEFAULT_MEMBERSHIP_PLANS[0].name);
   const [planMonths, setPlanMonths] = useState(DEFAULT_MEMBERSHIP_PLANS[0].durationMonths);
@@ -152,9 +156,15 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
     setTotalFee(String(first.price));
     setPaidAmount(String(first.price));
     setAdmissionDate(todayISO());
+    setLinkedUserId('');
     setErrorMsg(null);
     setShowAdmissionModal(true);
   };
+
+  const unlinkedClientAccounts = useMemo(() => {
+    const linkedIds = new Set(members.map((m) => m.userId).filter(Boolean));
+    return allUsers.filter((u) => u.role === 'client' && !linkedIds.has(u.uid));
+  }, [allUsers, members]);
 
   const handleSelectPlan = (planId: string) => {
     setSelectedPlanId(planId);
@@ -186,6 +196,7 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
         fullName,
         phone,
         email,
+        userId: linkedUserId || undefined,
         planName,
         planMonths,
         admissionDate,
@@ -198,6 +209,7 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
       setFullName('');
       setPhone('');
       setEmail('');
+      setLinkedUserId('');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to save admission.');
     } finally {
@@ -287,20 +299,59 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
     return clientOrders.filter((o) => {
       if (o.orderType !== 'renewal' || o.status !== 'pending') return false;
       if (isTrainer && profile.role === 'trainer') {
-        return o.enrolledByUid === profile.uid;
+        return !o.enrolledByUid || o.enrolledByUid === profile.uid;
       }
       return true;
     });
   }, [clientOrders, isTrainer, profile.role, profile.uid]);
 
+  // Previously approved new-user renewal orders that had no linked member record yet
+  const unactivatedApprovedRenewals = useMemo(() => {
+    const memberByUserId = new Set(members.map((m) => m.userId).filter(Boolean));
+    return clientOrders.filter(
+      (o) =>
+        o.orderType === 'renewal' &&
+        o.status === 'approved' &&
+        !o.memberId &&
+        !memberByUserId.has(o.userId)
+    );
+  }, [clientOrders, members]);
+
   const handleApproveRenewal = async (order: ClientOrder) => {
     setOrderNotice(null);
     setReviewingOrderId(order.id);
     try {
-      await approveClientOrder(order, profile);
-      setOrderNotice(`Approved renewal for ${order.customerName} (${formatNPR(order.totalAmount)}).`);
+      const res = await approveClientOrder(order, profile);
+      const daysLabel =
+        res.daysLeft !== undefined && res.expiryDate
+          ? ` Active until ${formatGymDate(res.expiryDate, calendarMode)} (${res.daysLeft}d left).`
+          : '';
+      setOrderNotice(
+        res.createdMember
+          ? `Activated new member ${order.customerName} (${formatNPR(order.totalAmount)}).${daysLabel}`
+          : `Approved renewal for ${order.customerName} (${formatNPR(order.totalAmount)}).${daysLabel}`
+      );
     } catch (err) {
       setOrderNotice(err instanceof Error ? err.message : 'Unable to approve renewal.');
+    } finally {
+      setReviewingOrderId(null);
+    }
+  };
+
+  const handleActivatePastRenewal = async (order: ClientOrder) => {
+    setOrderNotice(null);
+    setReviewingOrderId(order.id);
+    try {
+      const res = await activateApprovedRenewalOrder(order, profile);
+      const daysLabel =
+        res.daysLeft !== undefined && res.expiryDate
+          ? ` Valid until ${formatGymDate(res.expiryDate, calendarMode)} (${res.daysLeft}d left).`
+          : '';
+      setOrderNotice(
+        `Activated membership days for ${order.customerName} (${order.itemName}).${daysLabel}`
+      );
+    } catch (err) {
+      setOrderNotice(err instanceof Error ? err.message : 'Unable to activate membership.');
     } finally {
       setReviewingOrderId(null);
     }
@@ -355,8 +406,8 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
       </div>
 
       {/* Pending Member Renewal Requests Queue */}
-      {(pendingRenewals.length > 0 || orderNotice) && (
-        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-cyan-900/70 p-4 sm:p-5 space-y-3">
+      {(pendingRenewals.length > 0 || unactivatedApprovedRenewals.length > 0 || orderNotice) && (
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-cyan-900/70 p-4 sm:p-5 space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <Clock className="w-4 h-4 text-cyan-600" />
@@ -366,7 +417,7 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
             </div>
             {isTrainer && (
               <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                Showing members enrolled by you
+                Showing new requests &amp; members enrolled by you
               </span>
             )}
           </div>
@@ -391,7 +442,8 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
                 const canReview =
                   profile.role === 'admin' ||
                   profile.role === 'reception_staff' ||
-                  (profile.role === 'trainer' && order.enrolledByUid === profile.uid);
+                  (profile.role === 'trainer' &&
+                    (!order.enrolledByUid || order.enrolledByUid === profile.uid));
                 return (
                   <div
                     key={order.id}
@@ -408,7 +460,7 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
                         {formatNPR(order.totalAmount)} · {formatPaymentMethod(order.paymentMethod)}
                         {order.paymentRef ? ` · Ref: ${order.paymentRef}` : ''} ·{' '}
                         {formatGymDate(order.date, calendarMode)}
-                        {!order.memberId ? ' · New unlinked member' : ''}
+                        {!order.memberId ? ' · New user — activates plan & days' : ''}
                       </div>
                     </div>
                     {canReview && (
@@ -436,6 +488,50 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
                   </div>
                 );
               })}
+            </div>
+          )}
+
+          {unactivatedApprovedRenewals.length > 0 && (
+            <div className="pt-3 border-t border-amber-200 dark:border-amber-900/60 space-y-2.5">
+              <div className="text-xs font-bold text-amber-700 dark:text-amber-300">
+                Approved Orders Missing Member Days ({unactivatedApprovedRenewals.length})
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                These payments were approved earlier without creating a linked member profile. Click Activate &amp; Add Days to add remaining days directly to the member&apos;s account.
+              </p>
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {unactivatedApprovedRenewals.map((order) => {
+                  const busy = reviewingOrderId === order.id;
+                  return (
+                    <div
+                      key={order.id}
+                      className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold">
+                          {order.customerName}{' '}
+                          <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
+                            · {order.itemName}
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-500 dark:text-slate-400 font-mono-num">
+                          {formatNPR(order.totalAmount)} · Approved {formatGymDate(order.date, calendarMode)}
+                          {order.reviewedByName ? ` · By ${order.reviewedByName}` : ''}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleActivatePastRenewal(order)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap shrink-0"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>{busy ? 'Activating...' : 'Activate & Add Days'}</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>
@@ -617,6 +713,35 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
             )}
 
             <form onSubmit={handleCreateAdmission} className="space-y-4">
+              {isAdmin && unlinkedClientAccounts.length > 0 && (
+                <div>
+                  <label className="block text-xs font-medium mb-1">
+                    Link to Registered User Account (optional)
+                  </label>
+                  <select
+                    value={linkedUserId}
+                    onChange={(e) => {
+                      const uid = e.target.value;
+                      setLinkedUserId(uid);
+                      const u = unlinkedClientAccounts.find((acc) => acc.uid === uid);
+                      if (u) {
+                        if (!fullName.trim()) setFullName(u.displayName);
+                        if (!phone.trim() && u.phone) setPhone(u.phone);
+                        if (!email.trim() && u.email) setEmail(u.email);
+                      }
+                    }}
+                    className="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                  >
+                    <option value="">Create walk-in / unlinked record</option>
+                    {unlinkedClientAccounts.map((u) => (
+                      <option key={u.uid} value={u.uid}>
+                        {u.displayName} {u.email ? `(${u.email})` : u.phone ? `(${u.phone})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium mb-1">Full Name</label>

@@ -621,16 +621,35 @@ service cloud.firestore {
         && incoming().orderType == existing().orderType
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && existing().status == 'pending'
-        && incoming().status in ['approved', 'rejected']
         && (
-          isAdmin()
-          || isReceptionStaff()
-          || (
-            isTrainer()
+          (
+            existing().status == 'pending'
+            && incoming().status in ['approved', 'rejected']
             && (
-              existing().orderType != 'renewal'
-              || existing().enrolledByUid == request.auth.uid
+              isAdmin()
+              || isReceptionStaff()
+              || (
+                isTrainer()
+                && (
+                  existing().orderType != 'renewal'
+                  || !('enrolledByUid' in existing())
+                  || existing().enrolledByUid == request.auth.uid
+                )
+              )
+            )
+          )
+          || (
+            existing().orderType == 'renewal'
+            && existing().status == 'approved'
+            && !('memberId' in existing())
+            && incoming().status == 'approved'
+            && ('memberId' in incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberId', 'enrolledByUid', 'enrolledByRole', 'updatedAt'])
+            && existsAfter(/databases/$(database)/documents/members/$(incoming().memberId))
+            && (
+              isAdmin()
+              || !incoming().diff(existing()).affectedKeys().hasAny(['enrolledByUid', 'enrolledByRole'])
+              || (incoming().enrolledByUid == request.auth.uid && incoming().enrolledByRole == userRole())
             )
           )
         );
